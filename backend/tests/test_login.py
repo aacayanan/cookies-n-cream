@@ -7,11 +7,17 @@ import app as app_module
 import auth_store
 
 
-def make_user(email="user@example.com", password="hunter2", id="abc-123"):
+def make_user(
+    email="user@example.com", password="hunter2", id="abc-123", is_active=True
+):
     return {
         "id": id,
         "email": email,
         "password_hash": auth_store.hash_password(password),
+        "role": "member",
+        "org_id": "org-1",
+        "org_name": "Dev Org",
+        "is_active": is_active,
     }
 
 
@@ -100,9 +106,26 @@ def test_login_success_returns_user(client, fake_db, fixed_session):
     body = response.get_json()
     assert response.status_code == 200
     assert body["message"] == "Login successful"
-    assert body["user"] == {"id": "abc-123", "email": "user@example.com"}
+    assert body["user"] == {
+        "id": "abc-123",
+        "email": "user@example.com",
+        "role": "member",
+        "org": {"id": "org-1", "name": "Dev Org"},
+    }
     # The local session payload: opaque token + unix-seconds expiry.
     assert body["session"] == dict(fixed_session)
+
+
+def test_login_with_deactivated_account_returns_401(client, fake_db):
+    fake_db["user_rows"] = [make_user(is_active=False)]
+
+    response = client.post(
+        "/api/login",
+        json={"email": "user@example.com", "password": "hunter2"},
+    )
+
+    assert response.status_code == 401
+    assert response.get_json()["error"] == "Account is deactivated"
 
 
 def test_login_with_wrong_password_returns_401(client, fake_db):

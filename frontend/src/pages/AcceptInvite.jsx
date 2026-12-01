@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -16,10 +16,15 @@ import { setSession } from "@/lib/auth";
 const API_URL =
   import.meta.env.VITE_API_URL || "http://127.0.0.1:5000";
 
-function Signup() {
+// Invitation acceptance (DEC-003): the link an admin shared carries a
+// single-use token; this page exchanges it (plus a name and password) for
+// a signed-in account with the role and organization from the invitation.
+function AcceptInvite() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const token = searchParams.get("token") ?? "";
+
   const [fullName, setFullName] = useState("");
-  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [passwordError, setPasswordError] = useState("");
@@ -34,7 +39,6 @@ function Signup() {
     setMessageType("");
     setPasswordError("");
 
-    // Client-side password match check
     if (password !== confirmPassword) {
       setPasswordError("Passwords do not match.");
       return;
@@ -43,11 +47,14 @@ function Signup() {
     setIsSubmitting(true);
 
     try {
-      const response = await fetch(`${API_URL}/api/signup`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ full_name: fullName, email, password }),
-      });
+      const response = await fetch(
+        `${API_URL}/api/invitations/${encodeURIComponent(token)}/accept`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ full_name: fullName, password }),
+        }
+      );
 
       const data = await response.json();
 
@@ -55,20 +62,14 @@ function Signup() {
         throw new Error(data.error || "Account creation failed");
       }
 
-      if (data.session) {
-        // Signed in immediately — enter the app.
-        setSession({ user: data.user, session: data.session });
-        navigate("/dashboard", { replace: true });
-        return;
-      }
-
-      // No session: auto sign-in after creation failed (rare) — the account
-      // exists, so tell the user to sign in instead.
-      setMessage(data.message || "Account created — sign in to continue.");
-      setMessageType("success");
+      // The account is created and signed in — enter the app.
+      setSession({ user: data.user, session: data.session });
+      navigate("/dashboard", { replace: true });
     } catch (error) {
       const errorMessage =
-        error instanceof Error ? error.message : "Unable to connect to the backend";
+        error instanceof Error
+          ? error.message
+          : "Unable to connect to the backend";
       setMessage(errorMessage);
       setMessageType("error");
     } finally {
@@ -76,13 +77,37 @@ function Signup() {
     }
   }
 
+  if (!token) {
+    return (
+      <main className="flex min-h-svh items-center justify-center bg-background p-4">
+        <Card className="w-full max-w-sm">
+          <CardHeader>
+            <CardTitle className="text-xl">Invitation required</CardTitle>
+            <CardDescription>
+              This page needs an invitation link. Ask an administrator to
+              send you one.
+            </CardDescription>
+          </CardHeader>
+          <CardFooter>
+            <Link
+              to="/login"
+              className="text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground"
+            >
+              Back to sign in
+            </Link>
+          </CardFooter>
+        </Card>
+      </main>
+    );
+  }
+
   return (
     <main className="flex min-h-svh items-center justify-center bg-background p-4">
       <Card className="w-full max-w-sm">
         <CardHeader>
-          <CardTitle className="text-xl">Create an account</CardTitle>
+          <CardTitle className="text-xl">Accept your invitation</CardTitle>
           <CardDescription>
-            Sign up to get started with Cookies-n-Cream.
+            Set your name and password to finish creating your account.
           </CardDescription>
         </CardHeader>
 
@@ -97,19 +122,6 @@ function Signup() {
                 value={fullName}
                 onChange={(event) => setFullName(event.target.value)}
                 autoComplete="name"
-                required
-              />
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="email">Email address</Label>
-              <Input
-                id="email"
-                type="email"
-                placeholder="name@company.com"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                autoComplete="email"
                 required
               />
             </div>
@@ -154,21 +166,33 @@ function Signup() {
             </div>
 
             {message && (
-              <p
-                className={
-                  messageType === "error"
-                    ? "text-sm font-medium text-destructive"
-                    : "text-sm font-medium text-muted-foreground"
-                }
-                role={messageType === "error" ? "alert" : "status"}
-              >
-                {message}
-              </p>
+              <div className="flex flex-col gap-1" role="alert">
+                <p
+                  className={
+                    messageType === "error"
+                      ? "text-sm font-medium text-destructive"
+                      : "text-sm font-medium text-muted-foreground"
+                  }
+                >
+                  {message}
+                </p>
+                {(message === "This invitation has already been used" ||
+                  message === "This invitation has expired" ||
+                  message === "Invitation not found") && (
+                  <p className="text-sm text-muted-foreground">
+                    Ask your administrator for a new link.
+                  </p>
+                )}
+              </div>
             )}
           </CardContent>
 
           <CardFooter className="mt-6 flex-col gap-4">
-            <Button type="submit" className="w-full" disabled={isSubmitting}>
+            <Button
+              type="submit"
+              className="w-full"
+              disabled={isSubmitting}
+            >
               {isSubmitting ? "Creating account..." : "Create account"}
             </Button>
 
@@ -188,4 +212,4 @@ function Signup() {
   );
 }
 
-export default Signup;
+export default AcceptInvite;

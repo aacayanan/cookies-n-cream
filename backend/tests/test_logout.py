@@ -8,13 +8,22 @@ fake_session = {"user_id": "u-1", "email": "user@example.com", "revoked": False}
 
 
 @pytest.fixture()
-def resolvable_token(monkeypatch):
-    """Session lookup succeeds for any token."""
+def resolvable_token(monkeypatch, fake_db):
+    """Session lookup succeeds for any token, with a usable profile row."""
     monkeypatch.setattr(
         app_module.auth_store,
         "resolve_token",
         lambda token: dict(fake_session),
     )
+    # login_required loads the profile on every protected request (GEN-005).
+    fake_db["profile_rows"] = [
+        {
+            "role": "member",
+            "org_id": "org-1",
+            "org_name": "Dev Org",
+            "is_active": True,
+        }
+    ]
 
 
 @pytest.fixture()

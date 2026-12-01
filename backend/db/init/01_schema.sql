@@ -2,8 +2,9 @@
 -- Ported from supabase/migrations/20261024000000_initial_schema.sql with the
 -- Supabase-specific pieces replaced:
 --   * auth.users -> public.users (self-managed, bcrypt password hashes)
---   * on_auth_user_created trigger + handle_new_user() removed — signup now
---     inserts the profile row in the same transaction as the user
+--   * on_auth_user_created trigger + handle_new_user() removed — account
+--     creation (invitation accept / dev seed) inserts the profile row in the
+--     same transaction as the user
 --   * RLS dropped: the API connects as the table owner and there is no
 --     PostgREST; the backend is the only client (do not assume row security
 --     exists).
@@ -63,8 +64,18 @@ create table public.sessions (
   last_seen_at timestamptz
 );
 
+-- Customer organizations (tenancy). Accounts and business records belong
+-- to one organization; visibility is scoped by org_id at the API layer.
+create table public.organizations (
+  id uuid primary key default gen_random_uuid(),
+  name text not null unique check (btrim(name) <> ''),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
 create table public.profiles (
   id uuid primary key references public.users(id) on delete cascade,
+  org_id uuid not null references public.organizations(id) on delete restrict,
   full_name text not null,
   role public.user_role not null default 'member',
   is_active boolean not null default true,
@@ -72,8 +83,23 @@ create table public.profiles (
   updated_at timestamptz not null default now()
 );
 
+-- Single-use invitation links (DEC-003 core). The token itself is never
+-- stored — only its SHA-256 hash. accepted_at null = still pending.
+create table public.invitations (
+  id uuid primary key default gen_random_uuid(),
+  org_id uuid not null references public.organizations(id) on delete cascade,
+  email text not null check (btrim(email) <> ''),
+  role public.user_role not null default 'member',
+  token_hash text not null unique,
+  expires_at timestamptz not null,
+  accepted_at timestamptz,
+  invited_by uuid references public.profiles(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+
 create table public.customers (
   id uuid primary key default gen_random_uuid(),
+  org_id uuid not null references public.organizations(id) on delete restrict,
   name text not null check (btrim(name) <> ''),
   email text,
   phone text,
@@ -105,6 +131,7 @@ create table public.inventory_items (
 
 create table public.orders (
   id uuid primary key default gen_random_uuid(),
+  org_id uuid not null references public.organizations(id) on delete restrict,
   order_number bigint generated always as identity unique,
   customer_id uuid not null references public.customers(id) on delete restrict,
   status public.order_status not null default 'pending',
@@ -129,6 +156,7 @@ create table public.order_items (
 
 create table public.shipments (
   id uuid primary key default gen_random_uuid(),
+  org_id uuid not null references public.organizations(id) on delete restrict,
   order_id uuid not null references public.orders(id) on delete cascade,
   carrier text,
   tracking_number text unique,
@@ -160,6 +188,7 @@ create table public.shipment_events (
 
 create table public.trouble_tickets (
   id uuid primary key default gen_random_uuid(),
+  org_id uuid not null references public.organizations(id) on delete restrict,
   ticket_number bigint generated always as identity unique,
   order_id uuid references public.orders(id) on delete set null,
   shipment_id uuid references public.shipments(id) on delete set null,
@@ -185,6 +214,10 @@ begin
   return new;
 end;
 $$;
+
+create trigger organizations_set_updated_at
+before update on public.organizations
+for each row execute function public.set_updated_at();
 
 create trigger profiles_set_updated_at
 before update on public.profiles
@@ -262,5 +295,23 @@ create index trouble_tickets_assigned_to_idx
 
 create index sessions_user_id_idx
   on public.sessions(user_id);
+
+create index profiles_org_id_idx
+  on public.profiles(org_id);
+
+create index invitations_org_id_idx
+  on public.invitations(org_id);
+
+create index customers_org_id_idx
+  on public.customers(org_id);
+
+create index orders_org_id_idx
+  on public.orders(org_id);
+
+create index shipments_org_id_idx
+  on public.shipments(org_id);
+
+create index trouble_tickets_org_id_idx
+  on public.trouble_tickets(org_id);
 
 commit;

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -16,6 +16,7 @@ import { isSessionActive, setSession } from "@/lib/auth";
 const IDLE_REASON_MESSAGES = {
   expired: "Your session expired. Please sign in again.",
   signedOut: "You have been signed out.",
+  deactivated: "Your account has been deactivated. Contact an administrator.",
 };
 
 const API_URL =
@@ -159,13 +160,7 @@ function Login() {
             </Button>
 
             <p className="text-sm text-muted-foreground">
-              Need an account?{" "}
-              <Link
-                to="/signup"
-                className="underline underline-offset-4 hover:text-foreground"
-              >
-                Create an account
-              </Link>
+              Accounts are created by invitation.
             </p>
           </CardFooter>
         </form>

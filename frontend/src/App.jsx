@@ -3,7 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import AppLayout from "./components/AppLayout";
 import Home from "./pages/Home";
 import Login from "./pages/Login";
-import Signup from "./pages/Signup";
+import AcceptInvite from "./pages/AcceptInvite";
 import Onboarding from "./pages/Onboarding";
 import Dashboard from "./pages/Dashboard";
 import Customers from "./pages/Customers";
@@ -15,6 +15,7 @@ import Shipments from "./pages/Shipments";
 import TroubleTickets from "./pages/TroubleTickets";
 import Reports from "./pages/Reports";
 import Account from "./pages/Account";
+import InviteUsers from "./pages/InviteUsers";
 
 function App() {
   return (
@@ -23,7 +24,9 @@ function App() {
         {/* Public: landing page and auth flow */}
         <Route path="/" element={<Home />} />
         <Route path="/login" element={<Login />} />
-        <Route path="/signup" element={<Signup />} />
+        {/* Signup is retired (DEC-003): accounts are created by invitation. */}
+        <Route path="/signup" element={<Navigate to="/login" replace />} />
+        <Route path="/accept-invite" element={<AcceptInvite />} />
         <Route path="/onboarding" element={<Onboarding />} />
 
         {/* App section: AppLayout renders the sidebar and redirects
@@ -37,6 +40,9 @@ function App() {
           <Route path="/inventory" element={<Inventory />} />
           <Route path="/shipments" element={<Shipments />} />
           <Route path="/trouble-tickets" element={<TroubleTickets />} />
+          {/* Admin-only: the sidebar entry is hidden for members, but the
+              backend enforces the role on every request regardless. */}
+          <Route path="/invitations" element={<InviteUsers />} />
           {/* Reports: reachable from the dashboard quick action; no sidebar entry yet */}
           <Route path="/reports" element={<Reports />} />
           <Route path="/account" element={<Account />} />

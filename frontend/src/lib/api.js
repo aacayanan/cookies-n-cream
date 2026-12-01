@@ -1,7 +1,9 @@
 // Shared API fetch helper: attaches the backend session access token to requests and
 // handles 401 by signing out locally and redirecting to /login with a
-// session-expired flag. Pages should use this instead of raw fetch so auth
-// state stays in sync with the backend.
+// session-expired flag. A 403 "Account is deactivated" (GEN-005: the backend
+// re-checks the profile on every request) also ends the session locally;
+// other 403s are passed through for the page to surface. Pages should use
+// this instead of raw fetch so auth state stays in sync with the backend.
 import { getSession, clearSession } from "./auth";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:5000";
@@ -9,6 +11,11 @@ const API_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:5000";
 export function sessionExpiredRedirect() {
   clearSession();
   window.location.href = "/login?reason=expired";
+}
+
+function accountDeactivatedRedirect() {
+  clearSession();
+  window.location.href = "/login?reason=deactivated";
 }
 
 export async function apiFetch(url, options = {}) {
@@ -22,6 +29,16 @@ export async function apiFetch(url, options = {}) {
 
   if (response.status === 401 && getSession() !== null) {
     sessionExpiredRedirect();
+  }
+  if (response.status === 403) {
+    // clone() keeps the original body readable for the caller.
+    const body = await response
+      .clone()
+      .json()
+      .catch(() => null);
+    if (body?.error === "Account is deactivated") {
+      accountDeactivatedRedirect();
+    }
   }
   return response;
 }

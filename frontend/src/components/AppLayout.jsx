@@ -9,6 +9,7 @@ import {
   ShoppingCart,
   Timer,
   Truck,
+  UserPlus,
   Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -16,6 +17,7 @@ import {
   ACTIVITY_KEY,
   clearSession,
   getLastActivity,
+  isAdmin,
   isSessionActive,
   touchActivity,
 } from "@/lib/auth";
@@ -23,7 +25,9 @@ import { IDLE_TIMEOUT_MS, isIdle } from "@/lib/session";
 import { apiFetch } from "@/lib/api";
 
 // Single source of truth for the app section: the sidebar reads from this,
-// so adding a page is one entry here plus one <Route> in App.jsx.
+// so adding a page is one entry here plus one <Route> in App.jsx. Entries
+// flagged adminOnly are hidden for members — presentation only; the backend
+// enforces the role on every request (GEN-005).
 const NAV_ITEMS = [
   { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { to: "/customers", label: "Customers", icon: Users },
@@ -31,6 +35,7 @@ const NAV_ITEMS = [
   { to: "/inventory", label: "Inventory", icon: Package },
   { to: "/shipments", label: "Shipments", icon: Truck },
   { to: "/trouble-tickets", label: "Trouble Tickets", icon: LifeBuoy },
+  { to: "/invitations", label: "Invitations", icon: UserPlus, adminOnly: true },
   { to: "/account", label: "Account", icon: CircleUserRound },
 ];
 
@@ -193,12 +198,14 @@ function AppLayout() {
         </div>
 
         <nav className="flex-1 space-y-1 overflow-y-auto p-3">
-          {NAV_ITEMS.map(({ to, label, icon: Icon }) => (
-            <NavLink key={to} to={to} className={navLinkClasses}>
-              <Icon className="size-4" aria-hidden="true" />
-              {label}
-            </NavLink>
-          ))}
+          {NAV_ITEMS.filter((item) => !item.adminOnly || isAdmin()).map(
+            ({ to, label, icon: Icon }) => (
+              <NavLink key={to} to={to} className={navLinkClasses}>
+                <Icon className="size-4" aria-hidden="true" />
+                {label}
+              </NavLink>
+            )
+          )}
         </nav>
 
         <div className="border-t border-border p-3">

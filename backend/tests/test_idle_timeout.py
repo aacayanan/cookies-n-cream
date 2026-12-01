@@ -13,12 +13,21 @@ fake_session = {"user_id": "u-1", "email": "user@example.com", "revoked": False}
 
 
 @pytest.fixture()
-def resolvable_token(monkeypatch):
+def resolvable_token(monkeypatch, fake_db):
     monkeypatch.setattr(
         app_module.auth_store,
         "resolve_token",
         lambda token: dict(fake_session),
     )
+    # login_required loads the profile on every protected request (GEN-005).
+    fake_db["profile_rows"] = [
+        {
+            "role": "member",
+            "org_id": "org-1",
+            "org_name": "Dev Org",
+            "is_active": True,
+        }
+    ]
 
 
 @pytest.fixture()
@@ -100,6 +109,10 @@ def test_login_seeds_activity(client, fake_db, clock, fixed_session):
             "id": "u-1",
             "email": "user@example.com",
             "password_hash": app_module.auth_store.hash_password("pw"),
+            "role": "member",
+            "org_id": "org-1",
+            "org_name": "Dev Org",
+            "is_active": True,
         }
     ]
 

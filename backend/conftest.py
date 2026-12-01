@@ -42,6 +42,8 @@ def fake_db(monkeypatch):
     state = {
         "query_calls": [],
         "user_rows": [],  # rows returned for `from users` selects
+        "profile_rows": [],  # rows returned for `from profiles` selects
+        "invitation_rows": [],  # rows returned for `from invitations` selects
         "inventory_rows": [],  # rows returned for `from inventory_items`
         "raise_on_query": None,  # exception to raise from query()
         "new_user": {"id": "new-1", "email": "jane@example.com"},
@@ -57,6 +59,10 @@ def fake_db(monkeypatch):
         lowered = sql.lower()
         if "from users" in lowered:
             return state["user_rows"]
+        if "from profiles" in lowered:
+            return state["profile_rows"]
+        if "from invitations" in lowered:
+            return state["invitation_rows"]
         if "from inventory_items" in lowered:
             return state["inventory_rows"]
         return []
@@ -102,3 +108,41 @@ def fixed_session(monkeypatch):
         app_module.auth_store, "create_session", lambda user_id: dict(payload)
     )
     return payload
+
+
+@pytest.fixture()
+def auth(monkeypatch, fake_db):
+    """Make the caller an authenticated user with a configurable profile.
+
+    Returns a factory: auth(role="member", ...) sets up the token seam and
+    the profile row, and returns the Authorization header to send.
+    """
+
+    def _as(
+        role="member",
+        org_id="org-1",
+        org_name="Dev Org",
+        is_active=True,
+        user_id="u-1",
+        email="user@example.com",
+    ):
+        monkeypatch.setattr(
+            app_module.auth_store,
+            "resolve_token",
+            lambda token: {
+                "user_id": user_id,
+                "email": email,
+                "revoked": False,
+            },
+        )
+        fake_db["profile_rows"] = [
+            {
+                "role": role,
+                "org_id": org_id,
+                "org_name": org_name,
+                "is_active": is_active,
+            }
+        ]
+        return {"Authorization": "Bearer good-token"}
+
+    return _as

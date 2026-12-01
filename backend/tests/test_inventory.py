@@ -9,11 +9,20 @@ fake_user = {"user_id": "u-1", "email": "user@example.com", "revoked": False}
 
 
 @pytest.fixture()
-def valid_token(monkeypatch):
-    """Session lookup succeeds for any token."""
+def valid_token(monkeypatch, fake_db):
+    """Session lookup succeeds for any token, with a usable profile row."""
     monkeypatch.setattr(
         app_module.auth_store, "resolve_token", lambda token: dict(fake_user)
     )
+    # login_required loads the profile on every protected request (GEN-005).
+    fake_db["profile_rows"] = [
+        {
+            "role": "member",
+            "org_id": "org-1",
+            "org_name": "Dev Org",
+            "is_active": True,
+        }
+    ]
     return "Bearer good-token"
 
 
@@ -88,8 +97,8 @@ def test_inventory_returns_items_for_valid_token(client, fake_db, valid_token):
         {"id": "i-1", "sku": "SKU-001", "name": "Widget", "unit_price": 12.5}
     ]
     # Reads must come from the real schema table.
-    sql = fake_db["query_calls"][0][0].lower()
-    assert "from inventory_items" in sql
+    sqls = [sql.lower() for sql, _ in fake_db["query_calls"]]
+    assert any("from inventory_items" in sql for sql in sqls)
 
 
 def test_inventory_returns_503_when_database_unreachable(
@@ -115,14 +124,16 @@ def test_health_stays_public(client):
     assert response.get_json() == {"status": "ok"}
 
 
-def test_login_and_signup_stay_public(client):
-    # Both endpoints validate input before touching the DB, so bad input
-    # proves they were reached without any Authorization header.
+def test_login_stays_public_and_signup_is_retired(client):
+    # Login validates input before touching the DB, so bad input proves it
+    # was reached without any Authorization header. Signup is retired
+    # (DEC-003): any request gets a clean 410, not a 404.
     login = client.post("/api/login", json={})
     signup = client.post("/api/signup", json={})
 
     assert login.status_code == 400
-    assert signup.status_code == 400
+    assert signup.status_code == 410
+    assert "invitation" in signup.get_json()["error"].lower()
 
 
 # --- CORS allowlist -----------------------------------------------------------

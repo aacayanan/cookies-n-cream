@@ -1,5 +1,7 @@
 import os
+import secrets
 import time
+from datetime import datetime, timedelta, timezone
 from functools import wraps
 
 import psycopg
@@ -54,13 +56,32 @@ def now() -> float:
     return time.time()
 
 
+def _load_profile(user_id):
+    """Fetch the user's role, organization, and activation state (GEN-005).
+
+    Read per protected request, never cached in the token, so role changes
+    and deactivation take effect on the next request.
+    """
+    rows = db.query(
+        """
+        select p.role, p.org_id, p.is_active, o.name as org_name
+        from profiles p
+        join organizations o on o.id = p.org_id
+        where p.id = %s
+        """,
+        (user_id,),
+    )
+    return rows[0] if rows else None
+
+
 def login_required(view):
     """Reject requests without a valid session token (GEN-004).
 
     Verifies the Bearer token against the local sessions table (expiry and
     revocation checked server-side), enforces the idle timeout (GEN-008) and
-    the revoked-token set (GEN-007), and stores the authenticated user on
-    flask.g for the wrapped view.
+    the revoked-token set (GEN-007), loads the caller's profile (role and
+    organization, GEN-005 — deactivated accounts are barred), and stores the
+    authenticated user on flask.g for the wrapped view.
     """
 
     @wraps(view)
@@ -90,13 +111,54 @@ def login_required(view):
         ):
             return {"error": "Session expired due to inactivity"}, 401
 
-        # Any authenticated request resets the idle timer (DEC-004).
+        try:
+            profile = _load_profile(user_id)
+        except psycopg.OperationalError:
+            return {"error": "Database is unavailable"}, 503
+
+        # Deny by default: no profile row means the account is not usable.
+        if profile is None:
+            return {"error": "Account is not configured"}, 403
+        if not profile["is_active"]:
+            return {"error": "Account is deactivated"}, 403
+
+        # Any authenticated request resets the idle timer (DEC-004) — only
+        # once the request has passed the account checks above.
         last_activity[user_id] = now()
 
-        g.user = {"id": user_id, "email": session["email"]}
+        g.user = {
+            "id": user_id,
+            "email": session["email"],
+            "role": profile["role"],
+            "org_id": str(profile["org_id"]),
+            "org_name": profile["org_name"],
+        }
         return view(*args, **kwargs)
 
     return wrapped
+
+
+def require_role(*allowed_roles):
+    """Restrict a view (already behind login_required) to given roles.
+
+    Server-side enforcement of the DEC-002 permission matrix (GEN-005):
+    unknown or missing roles are denied by default. Views stack this after
+    @login_required, e.g. @login_required then @require_role("admin").
+    """
+
+    def decorator(view):
+        @wraps(view)
+        def wrapped(*args, **kwargs):
+            user = getattr(g, "user", None)
+            if user is None or user.get("role") not in allowed_roles:
+                return {
+                    "error": "You do not have permission to perform this action"
+                }, 403
+            return view(*args, **kwargs)
+
+        return wrapped
+
+    return decorator
 
 
 @app.get("/api/health")
@@ -118,7 +180,14 @@ def login():
 
     try:
         rows = db.query(
-            "select id, email, password_hash from users where lower(email) = lower(%s)",
+            """
+            select u.id, u.email, u.password_hash,
+                   p.role, p.org_id, p.is_active, o.name as org_name
+            from users u
+            join profiles p on p.id = u.id
+            join organizations o on o.id = p.org_id
+            where lower(u.email) = lower(%s)
+            """,
             (email,),
         )
 
@@ -128,6 +197,9 @@ def login():
             return {"error": "Invalid email or password"}, 401
 
         user = rows[0]
+        if not user["is_active"]:
+            return {"error": "Account is deactivated"}, 401
+
         session = auth_store.create_session(str(user["id"]))
 
         # A fresh login always starts with a full idle window (DEC-004).
@@ -138,6 +210,8 @@ def login():
             "user": {
                 "id": str(user["id"]),
                 "email": user["email"],
+                "role": user["role"],
+                "org": {"id": str(user["org_id"]), "name": user["org_name"]},
             },
             "session": session,
         }, 200
@@ -151,26 +225,168 @@ def login():
 
 @app.post("/api/signup")
 def signup():
+    """Retired by the invitation flow (DEC-003): accounts are created via
+    /api/invitations only. The route stays so stale clients get a clean 410
+    rather than a 404."""
+    return {
+        "error": "Signup is by invitation only. Ask an administrator for an "
+        "invitation link."
+    }, 410
+
+
+@app.post("/api/invitations")
+@login_required
+@require_role("admin")
+def create_invitation():
     request_data = request.get_json(silent=True) or {}
     if not isinstance(request_data, dict):
-        return {"error": "Full name, email and password are required"}, 400
+        return {"error": "Email and role are required"}, 400
+
+    email = (request_data.get("email") or "").strip()
+    role = request_data.get("role") or "member"
+
+    if not email:
+        return {"error": "Email is required"}, 400
+    if role not in ("member", "admin"):
+        return {"error": "Role must be 'member' or 'admin'"}, 400
+
+    # The invitation always targets the caller's own organization; a
+    # client-supplied org is never trusted.
+    org_id = g.user["org_id"]
+
+    try:
+        pending = db.query(
+            """
+            select id from invitations
+            where lower(email) = lower(%s)
+              and org_id = %s
+              and accepted_at is null
+              and expires_at > now()
+            """,
+            (email, org_id),
+        )
+        if pending:
+            return {"error": "An invitation for that email is already pending"}, 409
+
+        token = secrets.token_urlsafe(32)
+        expires_at = datetime.now(timezone.utc) + timedelta(
+            seconds=auth_store.INVITATION_TTL_SECONDS
+        )
+        with db.transaction() as cur:
+            cur.execute(
+                """
+                insert into invitations (org_id, email, role, token_hash,
+                                         expires_at, invited_by)
+                values (%s, %s, %s, %s, %s, %s)
+                returning id, email, role, expires_at
+                """,
+                (
+                    org_id,
+                    email,
+                    role,
+                    auth_store.hash_token(token),
+                    expires_at,
+                    g.user["id"],
+                ),
+            )
+            invitation = cur.fetchone()
+
+        # The raw token is returned exactly once — only its hash is stored.
+        return {
+            "message": "Invitation created",
+            "invitation": {
+                "id": str(invitation["id"]),
+                "email": invitation["email"],
+                "role": invitation["role"],
+                "expires_at": invitation["expires_at"].isoformat(),
+            },
+            "invite_url": f"/accept-invite?token={token}",
+        }, 201
+
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to create invitation")
+        return {"error": "Unable to create invitation"}, 502
+
+
+@app.get("/api/invitations")
+@login_required
+@require_role("admin")
+def list_invitations():
+    try:
+        rows = db.query(
+            """
+            select id, email, role, expires_at, accepted_at, created_at
+            from invitations
+            where org_id = %s
+            order by created_at desc
+            """,
+            (g.user["org_id"],),
+        )
+        return {
+            "data": [
+                {
+                    "id": str(row["id"]),
+                    "email": row["email"],
+                    "role": row["role"],
+                    "expires_at": row["expires_at"].isoformat(),
+                    "accepted_at": (
+                        row["accepted_at"].isoformat()
+                        if row["accepted_at"] is not None
+                        else None
+                    ),
+                    "created_at": row["created_at"].isoformat(),
+                }
+                for row in rows
+            ]
+        }, 200
+
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to list invitations")
+        return {"error": "Unable to list invitations"}, 500
+
+
+@app.post("/api/invitations/<token>/accept")
+def accept_invitation(token):
+    request_data = request.get_json(silent=True) or {}
+    if not isinstance(request_data, dict):
+        return {"error": "Full name and password are required"}, 400
 
     full_name = (request_data.get("full_name") or "").strip()
-    email = (request_data.get("email") or "").strip()
     password = request_data.get("password") or ""
 
     if not full_name:
         return {"error": "Full name is required"}, 400
-    if not email:
-        return {"error": "Email and password are required"}, 400
     if len(password) < 8:
         return {"error": "Password must be at least 8 characters"}, 400
 
     try:
+        rows = db.query(
+            """
+            select i.id, i.org_id, i.email, i.role, i.expires_at, i.accepted_at,
+                   o.name as org_name
+            from invitations i
+            join organizations o on o.id = i.org_id
+            where i.token_hash = %s
+            """,
+            (auth_store.hash_token(token),),
+        )
+        if not rows:
+            return {"error": "Invitation not found"}, 404
+        invitation = rows[0]
+
+        if invitation["accepted_at"] is not None:
+            return {"error": "This invitation has already been used"}, 410
+        if invitation["expires_at"] <= datetime.now(timezone.utc):
+            return {"error": "This invitation has expired"}, 410
+
         password_hash = auth_store.hash_password(password)
 
-        # User and profile are created in one transaction — there is no
-        # trigger anymore, so a missing profile row cannot happen.
+        # Account + profile + single-use marking in one transaction; the
+        # accepted_at guard makes a concurrent double-accept fail cleanly.
         with db.transaction() as cur:
             cur.execute(
                 """
@@ -178,24 +394,37 @@ def signup():
                 values (%s, %s)
                 returning id, email
                 """,
-                (email, password_hash),
+                (invitation["email"], password_hash),
             )
             user = cur.fetchone()
             cur.execute(
-                "insert into profiles (id, full_name) values (%s, %s)",
-                (user["id"], full_name),
+                """
+                insert into profiles (id, org_id, full_name, role)
+                values (%s, %s, %s, %s)
+                """,
+                (user["id"], invitation["org_id"], full_name, invitation["role"]),
+            )
+            cur.execute(
+                """
+                update invitations set accepted_at = now()
+                where id = %s and accepted_at is null
+                """,
+                (invitation["id"],),
             )
 
         session = auth_store.create_session(str(user["id"]))
         last_activity[str(user["id"])] = now()
 
-        # Open signup for now; DEC-003 (invitation flow replaces open
-        # signup) retires this endpoint in a later ticket.
         return {
             "message": "Account created",
             "user": {
                 "id": str(user["id"]),
                 "email": user["email"],
+                "role": invitation["role"],
+                "org": {
+                    "id": str(invitation["org_id"]),
+                    "name": invitation["org_name"],
+                },
             },
             "session": session,
         }, 201
@@ -205,7 +434,7 @@ def signup():
     except psycopg.OperationalError:
         return {"error": "Database is unavailable"}, 503
     except Exception:
-        app.logger.exception("Unable to complete signup")
+        app.logger.exception("Unable to accept invitation")
         return {"error": "Account creation is unavailable"}, 502
 
 
