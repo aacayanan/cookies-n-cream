@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Navigate, NavLink, Outlet, useNavigate } from "react-router-dom";
 import {
   CircleUserRound,
@@ -7,6 +7,7 @@ import {
   LogOut,
   Package,
   ShoppingCart,
+  Timer,
   Truck,
   Users,
 } from "lucide-react";
@@ -18,7 +19,7 @@ import {
   isSessionActive,
   touchActivity,
 } from "@/lib/auth";
-import { isIdle } from "@/lib/session";
+import { IDLE_TIMEOUT_MS, isIdle } from "@/lib/session";
 import { apiFetch } from "@/lib/api";
 
 // Single source of truth for the app section: the sidebar reads from this,
@@ -116,6 +117,59 @@ function useSessionGuard(navigate) {
   }, [navigate]);
 }
 
+// Idle-timeout countdown badge (GEN-008, DEC-004): fixed overlay at the top
+// right showing time left before the shared 5-minute idle timer signs the
+// user out. Reads the shared last-activity key every tick, so it stays in
+// sync with activity from any tab.
+const IDLE_WARN_THRESHOLD_MS = 60_000;
+
+function formatCountdown(ms) {
+  const totalSeconds = Math.ceil(ms / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
+
+function IdleTimeoutBadge() {
+  const [remaining, setRemaining] = useState(IDLE_TIMEOUT_MS);
+
+  useEffect(() => {
+    function tick() {
+      const last = getLastActivity();
+      const elapsed = last === null ? 0 : Date.now() - last;
+      setRemaining(Math.max(0, IDLE_TIMEOUT_MS - elapsed));
+    }
+
+    tick();
+    const interval = window.setInterval(tick, 1_000);
+    // Another tab being active resets the shared timer — follow it.
+    window.addEventListener("storage", tick);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("storage", tick);
+    };
+  }, []);
+
+  const warning = remaining <= IDLE_WARN_THRESHOLD_MS;
+
+  return (
+    <div
+      role="timer"
+      aria-label={`Automatic sign-out in ${formatCountdown(remaining)}`}
+      className={[
+        "fixed top-4 right-4 z-50 flex items-center gap-2 rounded-full border px-3 py-1.5",
+        "text-xs font-medium tabular-nums shadow-sm backdrop-blur",
+        warning
+          ? "border-destructive/30 bg-destructive/10 text-destructive"
+          : "border-border bg-card/80 text-muted-foreground",
+      ].join(" ")}
+    >
+      <Timer className="size-3.5" aria-hidden="true" />
+      <span>Auto sign-out {formatCountdown(remaining)}</span>
+    </div>
+  );
+}
+
 function AppLayout() {
   const navigate = useNavigate();
   useSessionGuard(navigate);
@@ -129,7 +183,8 @@ function AppLayout() {
   }
 
   return (
-    <div className="flex min-h-svh bg-background">
+    <div className="relative flex min-h-svh bg-background">
+      <IdleTimeoutBadge />
       <aside className="flex w-64 shrink-0 flex-col border-r border-border bg-card">
         <div className="flex items-center gap-2 border-b border-border px-5 py-4">
           <span className="text-base font-semibold tracking-tight">
