@@ -1,5 +1,5 @@
 // PLACEHOLDER DATA for the Customers pages — visual mock only; no backend hookup yet.
-// Field names mirror the `customers` table in supabase/migrations/20261024000000_initial_schema.sql
+// Field names mirror the `customers` table in backend/db/init/01_schema.sql
 // where possible. Two fields have NO schema backing yet (future backend concerns,
 // same treatment as "overdue invoices" on the dashboard):
 //   - `status` (Preferred / OK / Shaky) — customers table has no status column

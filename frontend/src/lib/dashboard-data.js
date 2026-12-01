@@ -1,5 +1,5 @@
 // PLACEHOLDER DATA for the Dashboard — visual mock only; no backend hookup yet.
-// Shapes mirror the enums/tables in supabase/migrations/20261024000000_initial_schema.sql
+// Shapes mirror the enums/tables in backend/db/init/01_schema.sql
 // so the later swap to API fetches can return the same structure.
 // Note: "overdue invoices" has no schema backing yet (no invoices/payments table).
 

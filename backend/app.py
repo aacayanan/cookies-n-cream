@@ -2,15 +2,14 @@ import os
 import time
 from functools import wraps
 
+import psycopg
 from dotenv import load_dotenv
 from flask import Flask, g, request
 from flask_cors import CORS
-from supabase import (
-    AuthApiError,
-    AuthWeakPasswordError,
-    Client,
-    create_client,
-)
+from psycopg import errors as pg_errors
+
+import auth_store
+import db
 
 
 load_dotenv()
@@ -29,18 +28,6 @@ allowed_origins = [
 app = Flask(__name__)
 CORS(app, origins=allowed_origins)
 
-supabase_url = os.getenv("SUPABASE_URL")
-# SUPABASE_KEY kept as a fallback so older local setups still work; the
-# canonical names are in .env.example (publishable = anon, secret = service_role).
-supabase_key = os.getenv("SUPABASE_SECRET_KEY") or os.getenv("SUPABASE_KEY")
-
-
-def get_supabase_client() -> Client | None:
-    if not supabase_url or not supabase_key:
-        return None
-
-    return create_client(supabase_url, supabase_key)
-
 
 # --- Session lifecycle (GEN-007/GEN-008, DEC-004) ----------------------------
 # The API is the source of truth for session state: every authenticated
@@ -52,11 +39,12 @@ def get_supabase_client() -> Client | None:
 # REQ-010 (separate ticket).
 SESSION_IDLE_TIMEOUT_SECONDS = int(os.getenv("SESSION_IDLE_TIMEOUT", "300"))
 
-# In-memory state: keyed per user / token. Single-process Flask only — under
-# multiple workers these maps would diverge (known dev-scale limitation).
+# In-memory idle timer, keyed per user. Single-process Flask only — under
+# multiple workers this map would diverge (known dev-scale limitation).
 # Missing entries are treated as active, so a backend restart never
-# mass-logs-out users; revoked tokens "come back" until their JWT expires
-# after a restart.
+# mass-logs-out users. Logout revocation itself is durable in the sessions
+# table (auth_store); this set is a fast path that also keeps revoked tokens
+# rejected immediately even if the session row disappears later.
 last_activity: dict[str, float] = {}
 revoked_tokens: set[str] = set()
 
@@ -66,27 +54,12 @@ def now() -> float:
     return time.time()
 
 
-def serialize_session(session) -> dict | None:
-    """Shape a supabase-py Session for JSON; None means "no session yet"
-    (e.g. auto sign-in after signup failed)."""
-    if session is None:
-        return None
-
-    return {
-        "access_token": session.access_token,
-        "refresh_token": session.refresh_token,
-        # unix timestamp (seconds) — the frontend uses it to refresh before expiry
-        "expires_at": session.expires_at,
-        "token_type": session.token_type,
-    }
-
-
 def login_required(view):
-    """Reject requests without a valid Supabase access token (GEN-004).
+    """Reject requests without a valid session token (GEN-004).
 
-    Verifies the Bearer token against Supabase Auth (signature, expiry and
-    audience are checked server-side), enforces the idle timeout and the
-    revoked-token set (GEN-008/GEN-007), and stores the authenticated user on
+    Verifies the Bearer token against the local sessions table (expiry and
+    revocation checked server-side), enforces the idle timeout (GEN-008) and
+    the revoked-token set (GEN-007), and stores the authenticated user on
     flask.g for the wrapped view.
     """
 
@@ -101,21 +74,15 @@ def login_required(view):
         if token in revoked_tokens:
             return {"error": "Session expired"}, 401
 
-        supabase = get_supabase_client()
-        if supabase is None:
-            return {"error": "Supabase is not configured"}, 503
-
         try:
-            response = supabase.auth.get_user(token)
-        except Exception:
-            # get_user raises on any Supabase Auth API error; see
-            # https://supabase.com/docs/reference/python/auth-getuser
+            session = auth_store.resolve_token(token)
+        except psycopg.OperationalError:
+            return {"error": "Database is unavailable"}, 503
+
+        if session is None or session["revoked"]:
             return {"error": "Invalid or expired token"}, 401
 
-        if response is None or response.user is None:
-            return {"error": "Invalid or expired token"}, 401
-
-        user_id = str(response.user.id)
+        user_id = session["user_id"]
         last_seen = last_activity.get(user_id)
         if (
             last_seen is not None
@@ -126,7 +93,7 @@ def login_required(view):
         # Any authenticated request resets the idle timer (DEC-004).
         last_activity[user_id] = now()
 
-        g.user = response.user
+        g.user = {"id": user_id, "email": session["email"]}
         return view(*args, **kwargs)
 
     return wrapped
@@ -150,44 +117,36 @@ def login():
         return {"error": "Email and password are required"}, 400
 
     try:
-        supabase = get_supabase_client()
-
-        if supabase is None:
-            return {"error": "Supabase is not configured"}, 503
-
-        response = supabase.auth.sign_in_with_password(
-            {
-                "email": email,
-                "password": password,
-            }
+        rows = db.query(
+            "select id, email, password_hash from users where lower(email) = lower(%s)",
+            (email,),
         )
 
-        if response.user is None:
+        if not rows or not auth_store.verify_password(
+            password, rows[0]["password_hash"]
+        ):
             return {"error": "Invalid email or password"}, 401
 
+        user = rows[0]
+        session = auth_store.create_session(str(user["id"]))
+
         # A fresh login always starts with a full idle window (DEC-004).
-        last_activity[str(response.user.id)] = now()
+        last_activity[str(user["id"])] = now()
 
         return {
             "message": "Login successful",
             "user": {
-                "id": str(response.user.id),
-                "email": response.user.email,
+                "id": str(user["id"]),
+                "email": user["email"],
             },
-            "session": serialize_session(response.session),
+            "session": session,
         }, 200
 
-    except AuthApiError as error:
-        # Report auth failures honestly instead of masking them all as
-        # "invalid credentials".
-        if error.code == "email_not_confirmed":
-            return {"error": "Confirm your email before signing in"}, 403
-        if error.code == "invalid_credentials":
-            return {"error": "Invalid email or password"}, 401
-        return {"error": error.message}, 401
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
     except Exception:
         app.logger.exception("Unable to complete login")
-        return {"error": "Authentication service is unavailable"}, 502
+        return {"error": "Unable to process authentication"}, 502
 
 
 @app.post("/api/signup")
@@ -208,56 +167,43 @@ def signup():
         return {"error": "Password must be at least 8 characters"}, 400
 
     try:
-        supabase = get_supabase_client()
+        password_hash = auth_store.hash_password(password)
 
-        if supabase is None:
-            return {"error": "Supabase is not configured"}, 503
-
-        # We don't do email verification: create the user already confirmed
-        # via the admin API so they can sign in immediately, even when the
-        # project's "confirm email" setting is on.
-        created = supabase.auth.admin.create_user(
-            {
-                "email": email,
-                "password": password,
-                "email_confirm": True,
-                # The profiles trigger reads full_name from raw_user_meta_data.
-                "user_metadata": {"full_name": full_name},
-            }
-        )
-
-        if created.user is None:
-            return {"error": "Account creation failed"}, 502
-
-        # Sign in so the frontend gets a session right away. If this fails the
-        # account still exists — tell the user to sign in instead of failing.
-        try:
-            signin = supabase.auth.sign_in_with_password(
-                {"email": email, "password": password}
+        # User and profile are created in one transaction — there is no
+        # trigger anymore, so a missing profile row cannot happen.
+        with db.transaction() as cur:
+            cur.execute(
+                """
+                insert into users (email, password_hash)
+                values (%s, %s)
+                returning id, email
+                """,
+                (email, password_hash),
             )
-            session = serialize_session(signin.session)
-            last_activity[str(created.user.id)] = now()
-            message = "Account created"
-        except AuthApiError:
-            app.logger.exception("Signup: user created but auto sign-in failed")
-            session = None
-            message = "Account created — sign in to continue"
+            user = cur.fetchone()
+            cur.execute(
+                "insert into profiles (id, full_name) values (%s, %s)",
+                (user["id"], full_name),
+            )
 
+        session = auth_store.create_session(str(user["id"]))
+        last_activity[str(user["id"])] = now()
+
+        # Open signup for now; DEC-003 (invitation flow replaces open
+        # signup) retires this endpoint in a later ticket.
         return {
-            "message": message,
+            "message": "Account created",
             "user": {
-                "id": str(created.user.id),
-                "email": created.user.email,
+                "id": str(user["id"]),
+                "email": user["email"],
             },
             "session": session,
         }, 201
 
-    except AuthWeakPasswordError as error:
-        return {"error": str(error)}, 400
-    except AuthApiError as error:
-        if error.code in ("email_exists", "user_already_exists"):
-            return {"error": "An account with that email already exists"}, 409
-        return {"error": error.message}, 400
+    except pg_errors.UniqueViolation:
+        return {"error": "An account with that email already exists"}, 409
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
     except Exception:
         app.logger.exception("Unable to complete signup")
         return {"error": "Account creation is unavailable"}, 502
@@ -267,11 +213,10 @@ def signup():
 def logout():
     """Revoke the caller's session server-side (GEN-007).
 
-    Supabase sign_out revokes the refresh-token family, but an unexpired JWT
-    access token can still pass get_user afterwards — so the token is also
-    added to the in-memory revoked set, which login_required rejects. Logout
-    is idempotent from the client's perspective: any Supabase error is logged
-    and still answered with 204.
+    The sessions row is marked revoked (durable — survives backend restarts)
+    and the token is added to the in-memory set so it is rejected immediately
+    even before any DB round-trip. Logout is idempotent from the client's
+    perspective: any error is logged and still answered with 204.
     """
     auth_header = request.headers.get("Authorization", "")
     scheme, _, token = auth_header.partition(" ")
@@ -280,22 +225,14 @@ def logout():
         return {"error": "Authentication required"}, 401
 
     revoked_tokens.add(token)
-    # The activity map is keyed by user, not token; identify the owner via
-    # Supabase so the idle entry is cleared too.
     user_id = None
-    supabase = get_supabase_client()
-    if supabase is not None:
-        try:
-            response = supabase.auth.get_user(token)
-            if response is not None and response.user is not None:
-                user_id = str(response.user.id)
-        except Exception:
-            app.logger.exception("Logout: unable to identify token owner")
-
-        try:
-            supabase.auth.sign_out(token)
-        except Exception:
-            app.logger.exception("Logout: Supabase sign_out failed")
+    try:
+        session = auth_store.resolve_token(token)
+        if session is not None:
+            user_id = session["user_id"]
+        auth_store.revoke_token(token)
+    except Exception:
+        app.logger.exception("Logout: unable to revoke session")
 
     if user_id is not None:
         last_activity.pop(user_id, None)
@@ -307,17 +244,21 @@ def logout():
 @login_required
 def get_inventory():
     try:
-        supabase = get_supabase_client()
+        # unit_price is cast to float8 so psycopg returns a float rather than
+        # a Decimal, which Flask's JSON encoder cannot serialize.
+        rows = db.query(
+            """
+            select id, sku, name, description, category, quantity_on_hand,
+                   reorder_level, unit_price::float8 as unit_price, is_active,
+                   created_at, updated_at
+            from inventory_items
+            order by sku
+            """
+        )
+        return {"data": rows}, 200
 
-        if supabase is None:
-            return {"error": "Supabase is not configured"}, 503
-
-        # The schema table is inventory_items (see
-        # supabase/migrations/20261024000000_initial_schema.sql); "Inventory"
-        # never existed and made this endpoint 500 with PGRST205.
-        response = supabase.table("inventory_items").select("*").execute()
-        return {"data": response.data}, 200
-
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
     except Exception:
         app.logger.exception("Unable to retrieve inventory")
         return {"error": "Unable to retrieve inventory"}, 500

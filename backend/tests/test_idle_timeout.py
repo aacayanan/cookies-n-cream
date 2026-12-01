@@ -9,38 +9,16 @@ import pytest
 
 import app as app_module
 
-fake_user = SimpleNamespace(id="u-1", email="user@example.com")
+fake_session = {"user_id": "u-1", "email": "user@example.com", "revoked": False}
 
 
 @pytest.fixture()
-def client():
-    app_module.app.config["TESTING"] = True
-    with app_module.app.test_client() as test_client:
-        yield test_client
-
-
-@pytest.fixture()
-def mock_supabase(monkeypatch):
-    auth = SimpleNamespace(get_user=lambda token: SimpleNamespace(user=fake_user))
-    client_mock = SimpleNamespace(
-        auth=auth,
-        table=lambda name: SimpleNamespace(
-            select=lambda cols: SimpleNamespace(
-                execute=lambda: SimpleNamespace(data=[])
-            )
-        ),
+def resolvable_token(monkeypatch):
+    monkeypatch.setattr(
+        app_module.auth_store,
+        "resolve_token",
+        lambda token: dict(fake_session),
     )
-    monkeypatch.setattr(app_module, "get_supabase_client", lambda: client_mock)
-    return auth
-
-
-@pytest.fixture(autouse=True)
-def fresh_session_state():
-    app_module.last_activity.clear()
-    app_module.revoked_tokens.clear()
-    yield
-    app_module.last_activity.clear()
-    app_module.revoked_tokens.clear()
 
 
 @pytest.fixture()
@@ -62,9 +40,11 @@ def _get_inventory(client):
 
 
 def test_missing_activity_entry_is_allowed_and_touched(
-    client, mock_supabase, clock
+    client, fake_db, resolvable_token, clock
 ):
     # No /api/login happened (e.g. backend restart) — must not force logout.
+    fake_db["inventory_rows"] = []
+
     response = _get_inventory(client)
 
     assert response.status_code == 200
@@ -72,8 +52,9 @@ def test_missing_activity_entry_is_allowed_and_touched(
 
 
 def test_idle_beyond_timeout_returns_session_expired(
-    client, mock_supabase, clock
+    client, fake_db, resolvable_token, clock
 ):
+    fake_db["inventory_rows"] = []
     assert _get_inventory(client).status_code == 200
 
     clock.advance(app_module.SESSION_IDLE_TIMEOUT_SECONDS + 1)
@@ -85,7 +66,8 @@ def test_idle_beyond_timeout_returns_session_expired(
     )
 
 
-def test_request_resets_idle_timer(client, mock_supabase, clock):
+def test_request_resets_idle_timer(client, fake_db, resolvable_token, clock):
+    fake_db["inventory_rows"] = []
     assert _get_inventory(client).status_code == 200
 
     # Almost the whole idle window passes, then activity resets the timer...
@@ -99,7 +81,10 @@ def test_request_resets_idle_timer(client, mock_supabase, clock):
     assert response.status_code == 200
 
 
-def test_idle_within_timeout_still_allowed(client, mock_supabase, clock):
+def test_idle_within_timeout_still_allowed(
+    client, fake_db, resolvable_token, clock
+):
+    fake_db["inventory_rows"] = []
     assert _get_inventory(client).status_code == 200
 
     clock.advance(app_module.SESSION_IDLE_TIMEOUT_SECONDS)
@@ -109,19 +94,14 @@ def test_idle_within_timeout_still_allowed(client, mock_supabase, clock):
     assert response.status_code == 200
 
 
-def test_login_seeds_activity(client, mock_supabase, clock, monkeypatch):
-    def sign_in_with_password(_credentials):
-        return SimpleNamespace(
-            user=fake_user,
-            session=SimpleNamespace(
-                access_token="tok",
-                refresh_token="r",
-                expires_at=2000,
-                token_type="bearer",
-            ),
-        )
-
-    mock_supabase.sign_in_with_password = sign_in_with_password
+def test_login_seeds_activity(client, fake_db, clock, fixed_session):
+    fake_db["user_rows"] = [
+        {
+            "id": "u-1",
+            "email": "user@example.com",
+            "password_hash": app_module.auth_store.hash_password("pw"),
+        }
+    ]
 
     response = client.post(
         "/api/login", json={"email": "user@example.com", "password": "pw"}

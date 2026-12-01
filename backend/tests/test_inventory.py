@@ -1,50 +1,32 @@
 """Tests for authentication on data endpoints and the /api/inventory read."""
 
-from types import SimpleNamespace
-
 import pytest
-from supabase import AuthApiError
+import psycopg
 
 import app as app_module
 
-fake_user = SimpleNamespace(id="u-1", email="user@example.com")
+fake_user = {"user_id": "u-1", "email": "user@example.com", "revoked": False}
 
 
 @pytest.fixture()
-def client():
-    app_module.app.config["TESTING"] = True
-    with app_module.app.test_client() as test_client:
-        yield test_client
-
-
-@pytest.fixture()
-def mock_supabase(monkeypatch):
-    """Replace the Supabase client with a mock; returns the auth interface."""
-    auth = SimpleNamespace(get_user=lambda token: None)
-    client = SimpleNamespace(
-        auth=auth,
-        table=lambda name: SimpleNamespace(
-            select=lambda cols: SimpleNamespace(
-                execute=lambda: SimpleNamespace(data=[])
-            )
-        ),
+def valid_token(monkeypatch):
+    """Session lookup succeeds for any token."""
+    monkeypatch.setattr(
+        app_module.auth_store, "resolve_token", lambda token: dict(fake_user)
     )
-    monkeypatch.setattr(app_module, "get_supabase_client", lambda: client)
-    return auth
+    return "Bearer good-token"
 
 
-def auth_get_user_ok(token):
-    return SimpleNamespace(user=fake_user)
+@pytest.fixture()
+def unresolvable_token(monkeypatch):
+    """Session lookup finds nothing (unknown/expired/revoked-row token)."""
+    monkeypatch.setattr(app_module.auth_store, "resolve_token", lambda token: None)
 
 
-def auth_get_user_rejects(token):
-    raise AuthApiError("Invalid token", 401, "bad_jwt")
+# --- /api/inventory requires authentication -----------------------------------
 
 
-# --- /api/inventory requires authentication ----------------------------------
-
-
-def test_inventory_rejects_missing_authorization_header(client, mock_supabase):
+def test_inventory_rejects_missing_authorization_header(client, valid_token):
     response = client.get("/api/inventory")
 
     assert response.status_code == 401
@@ -63,16 +45,14 @@ def test_inventory_rejects_missing_authorization_header(client, mock_supabase):
     ids=["empty", "no_scheme", "wrong_scheme", "empty_token", "whitespace_token"],
 )
 def test_inventory_rejects_malformed_authorization_header(
-    client, mock_supabase, header
+    client, valid_token, header
 ):
     response = client.get("/api/inventory", headers={"Authorization": header})
 
     assert response.status_code == 401
 
 
-def test_inventory_rejects_invalid_token(client, mock_supabase):
-    mock_supabase.get_user = auth_get_user_rejects
-
+def test_inventory_rejects_unknown_token(client, unresolvable_token):
     response = client.get(
         "/api/inventory", headers={"Authorization": "Bearer not-a-real-token"}
     )
@@ -81,46 +61,48 @@ def test_inventory_rejects_invalid_token(client, mock_supabase):
     assert response.get_json()["error"] == "Invalid or expired token"
 
 
-def test_inventory_returns_items_for_valid_token(client, monkeypatch):
-    requested_tables = []
+def test_inventory_rejects_revoked_token(client, monkeypatch):
+    monkeypatch.setattr(
+        app_module.auth_store,
+        "resolve_token",
+        lambda token: dict(fake_user, revoked=True),
+    )
 
-    def table(name):
-        requested_tables.append(name)
-        return SimpleNamespace(
-            select=lambda cols: SimpleNamespace(
-                execute=lambda: SimpleNamespace(
-                    data=[{"id": "i-1", "sku": "SKU-001", "name": "Widget"}]
-                )
-            )
-        )
+    response = client.get(
+        "/api/inventory", headers={"Authorization": "Bearer revoked-token"}
+    )
 
-    mock_auth = SimpleNamespace(get_user=auth_get_user_ok)
-    app_client = SimpleNamespace(auth=mock_auth, table=table)
-    monkeypatch.setattr(app_module, "get_supabase_client", lambda: app_client)
+    assert response.status_code == 401
+    assert response.get_json()["error"] == "Invalid or expired token"
+
+
+def test_inventory_returns_items_for_valid_token(client, fake_db, valid_token):
+    fake_db["inventory_rows"] = [
+        {"id": "i-1", "sku": "SKU-001", "name": "Widget", "unit_price": 12.5}
+    ]
+
+    response = client.get("/api/inventory", headers={"Authorization": "Bearer good-token"})
+
+    assert response.status_code == 200
+    assert response.get_json()["data"] == [
+        {"id": "i-1", "sku": "SKU-001", "name": "Widget", "unit_price": 12.5}
+    ]
+    # Reads must come from the real schema table.
+    sql = fake_db["query_calls"][0][0].lower()
+    assert "from inventory_items" in sql
+
+
+def test_inventory_returns_503_when_database_unreachable(
+    client, fake_db, valid_token
+):
+    fake_db["raise_on_query"] = psycopg.OperationalError("connection refused")
 
     response = client.get(
         "/api/inventory", headers={"Authorization": "Bearer good-token"}
     )
 
-    assert response.status_code == 200
-    assert response.get_json()["data"] == [
-        {"id": "i-1", "sku": "SKU-001", "name": "Widget"}
-    ]
-    # Reads must come from the real schema table, not the old "Inventory" name.
-    assert requested_tables == ["inventory_items"]
-
-
-def test_inventory_returns_503_when_supabase_not_configured(
-    client, monkeypatch
-):
-    monkeypatch.setattr(app_module, "get_supabase_client", lambda: None)
-
-    response = client.get(
-        "/api/inventory", headers={"Authorization": "Bearer some-token"}
-    )
-
     assert response.status_code == 503
-    assert response.get_json()["error"] == "Supabase is not configured"
+    assert response.get_json()["error"] == "Database is unavailable"
 
 
 # --- Public endpoints stay public ---------------------------------------------
@@ -134,8 +116,8 @@ def test_health_stays_public(client):
 
 
 def test_login_and_signup_stay_public(client):
-    # Both endpoints validate input before touching Supabase, so bad input
-    # proving they were reached without any Authorization header.
+    # Both endpoints validate input before touching the DB, so bad input
+    # proves they were reached without any Authorization header.
     login = client.post("/api/login", json={})
     signup = client.post("/api/signup", json={})
 

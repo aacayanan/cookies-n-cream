@@ -1,3 +1,12 @@
+-- ICE TRACK schema for locally-hosted Postgres (migrated from Supabase).
+-- Ported from supabase/migrations/20261024000000_initial_schema.sql with the
+-- Supabase-specific pieces replaced:
+--   * auth.users -> public.users (self-managed, bcrypt password hashes)
+--   * on_auth_user_created trigger + handle_new_user() removed — signup now
+--     inserts the profile row in the same transaction as the user
+--   * RLS dropped: the API connects as the table owner and there is no
+--     PostgREST; the backend is the only client (do not assume row security
+--     exists).
 begin;
 
 -- ICE TRACK roles and workflow statuses
@@ -36,9 +45,26 @@ create type public.ticket_status as enum (
   'closed'
 );
 
--- Authentication credentials remain in Supabase's auth.users table.
+-- Self-managed accounts (replaces Supabase auth.users).
+create table public.users (
+  id uuid primary key default gen_random_uuid(),
+  email text not null unique check (btrim(email) <> ''),
+  password_hash text not null,
+  created_at timestamptz not null default now()
+);
+
+-- Opaque backend-issued session tokens.
+create table public.sessions (
+  token text primary key,
+  user_id uuid not null references public.users(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  revoked_at timestamptz,
+  last_seen_at timestamptz
+);
+
 create table public.profiles (
-  id uuid primary key references auth.users(id) on delete cascade,
+  id uuid primary key references public.users(id) on delete cascade,
   full_name text not null,
   role public.user_role not null default 'member',
   is_active boolean not null default true,
@@ -188,45 +214,6 @@ create trigger trouble_tickets_set_updated_at
 before update on public.trouble_tickets
 for each row execute function public.set_updated_at();
 
--- Create a public profile whenever Supabase Auth creates a user.
-create function public.handle_new_user()
-returns trigger
-language plpgsql
-security definer
-set search_path = ''
-as $$
-begin
-  insert into public.profiles (id, full_name)
-  values (
-    new.id,
-    coalesce(
-      nullif(btrim(new.raw_user_meta_data ->> 'full_name'), ''),
-      nullif(split_part(new.email, '@', 1), ''),
-      'User'
-    )
-  )
-  on conflict (id) do nothing;
-
-  return new;
-end;
-$$;
-
-create trigger on_auth_user_created
-after insert on auth.users
-for each row execute function public.handle_new_user();
-
--- Add profiles for users who existed before this migration.
-insert into public.profiles (id, full_name)
-select
-  id,
-  coalesce(
-    nullif(btrim(raw_user_meta_data ->> 'full_name'), ''),
-    nullif(split_part(email, '@', 1), ''),
-    'User'
-  )
-from auth.users
-on conflict (id) do nothing;
-
 -- Foreign-key and workflow lookup indexes.
 create index customers_created_by_idx
   on public.customers(created_by);
@@ -273,15 +260,7 @@ create index trouble_tickets_shipment_id_idx
 create index trouble_tickets_assigned_to_idx
   on public.trouble_tickets(assigned_to);
 
--- Secure by default. Access policies will be added after the team finalizes
--- administrator and member permissions.
-alter table public.profiles enable row level security;
-alter table public.customers enable row level security;
-alter table public.inventory_items enable row level security;
-alter table public.orders enable row level security;
-alter table public.order_items enable row level security;
-alter table public.shipments enable row level security;
-alter table public.shipment_events enable row level security;
-alter table public.trouble_tickets enable row level security;
+create index sessions_user_id_idx
+  on public.sessions(user_id);
 
 commit;
