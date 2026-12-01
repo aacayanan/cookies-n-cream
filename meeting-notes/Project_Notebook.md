@@ -851,19 +851,20 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 | 10/29 | Aaron | 1.4 | Integrated Supabase auth in Flask: pre-confirmed admin signup (no email verification) with session serialization and login error mapping | 2 | GitHub commits — `app.py`, `.env.example` |
 | 10/29 | Aaron | 1.7 | Added and ran pytest coverage for the signup and login endpoints (32 tests passing) | 1 | `backend/tests/` — signup/login test cases |
 | 10/29 | Nico | 1.2 | Designed the UML Component Architecture diagram illustrating the application's major components, interfaces, and relationships | 1 | UML Component Architecture diagram |
-| **Total** | | | | **31** | |
+| 12/01 | Aaron | 1.3 / 1.4 | Migrated the backend off Supabase onto locally-hosted Postgres (self-managed bcrypt auth, session tokens, psycopg data layer, Docker Compose db service, schema port, test-suite rewrite, PRs #24/#25) and implemented the A2 session lifecycle (idle timeout, server-side logout, cross-tab sync, countdown badge); updated README, CLAUDE.md, DECISIONS.md, and this notebook | 3 | GitHub commits `1d7dde1`, `fc4d421`, `4abe807`, `3199cc2` — PRs #24, #25 |
+| **Total** | | | | **34** | |
 
 ## Hours by Team Member
 
 | Team member | Current period | Cumulative hours |
 |---|---:|---:|
-| Aaron Cayanan | 7 | 11 |
+| Aaron Cayanan | 10 | 14 |
 | Marcos Munez | 7 | 8 |
 | Patricia Alfonso | 4 | 7 |
 | Matthew Guiao | 0 | 1 |
 | Alex Ivaniuk | 3 | 4 |
 | Nicolas Reyasbautista | 1 | 4 |
-| **Total** | **20** | **31** |
+| **Total** | **23** | **34** |
 
 
 ---
