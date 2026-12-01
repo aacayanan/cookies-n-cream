@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Navigate, NavLink, Outlet, useNavigate } from "react-router-dom";
 import {
   CircleUserRound,
@@ -10,7 +11,15 @@ import {
   Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { isAuthenticated, clearSession } from "@/lib/auth";
+import {
+  ACTIVITY_KEY,
+  clearSession,
+  getLastActivity,
+  isSessionActive,
+  touchActivity,
+} from "@/lib/auth";
+import { isIdle } from "@/lib/session";
+import { apiFetch } from "@/lib/api";
 
 // Single source of truth for the app section: the sidebar reads from this,
 // so adding a page is one entry here plus one <Route> in App.jsx.
@@ -33,16 +42,90 @@ function navLinkClasses({ isActive }) {
   ].join(" ");
 }
 
+// Shared sign-out: revoke server-side (best effort) then clear locally.
+// Network failure must not keep the user signed in client-side.
+async function signOut(navigate) {
+  clearSession();
+  navigate("/login", { state: { reason: "signedOut" } });
+  apiFetch("/api/logout", { method: "POST" }).catch(() => {});
+}
+
+// GEN-007/GEN-008 (DEC-004): check expiry + shared idle timer, keep the
+// timer fed by user activity, and follow other tabs' sign-outs/expiry via
+// storage events. All clock math lives in lib/session.js (pure) — this hook
+// only compares values, so no fake-timer React pitfalls.
+const IDLE_CHECK_INTERVAL_MS = 15_000;
+const ACTIVITY_WRITE_THROTTLE_MS = 5_000;
+
+function useSessionGuard(navigate) {
+  useEffect(() => {
+    function onStorage(event) {
+      if (event.key === ACTIVITY_KEY) {
+        // Another tab was active; the timer is shared, so our read of last
+        // activity follows it automatically on the next check.
+        return;
+      }
+      // Session key removed or storage cleared: another tab signed out (or
+      // expired). storage events never fire in the writing tab, so only the
+      // other tabs land here.
+      navigate("/login", { state: { reason: "signedOut" } });
+    }
+
+    function check() {
+      if (!isSessionActive()) {
+        // Token expired — isSessionActive() already cleared it.
+        navigate("/login", { state: { reason: "expired" } });
+        return;
+      }
+      if (isIdle(getLastActivity(), Date.now())) {
+        // Idle past the DEC-004 interval: end the session (GEN-008).
+        clearSession();
+        navigate("/login", { state: { reason: "expired" } });
+      }
+    }
+
+    function onActivity() {
+      const nowMs = Date.now();
+      const last = getLastActivity();
+      // Throttle localStorage writes; activity in any tab counts because the
+      // timestamp lives in a shared localStorage key.
+      if (last === null || nowMs - last >= ACTIVITY_WRITE_THROTTLE_MS) {
+        touchActivity(nowMs);
+      }
+    }
+
+    window.addEventListener("storage", onStorage);
+    const activityEvents = [
+      "pointerdown",
+      "keydown",
+      "wheel",
+      "visibilitychange",
+    ];
+    activityEvents.forEach((name) =>
+      window.addEventListener(name, onActivity)
+    );
+    const interval = window.setInterval(check, IDLE_CHECK_INTERVAL_MS);
+
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      activityEvents.forEach((name) =>
+        window.removeEventListener(name, onActivity)
+      );
+      window.clearInterval(interval);
+    };
+  }, [navigate]);
+}
+
 function AppLayout() {
   const navigate = useNavigate();
+  useSessionGuard(navigate);
 
-  if (!isAuthenticated()) {
+  if (!isSessionActive()) {
     return <Navigate to="/login" replace />;
   }
 
   function handleSignOut() {
-    clearSession();
-    navigate("/login");
+    signOut(navigate);
   }
 
   return (
