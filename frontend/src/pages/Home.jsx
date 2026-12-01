@@ -14,14 +14,8 @@ function Home() {
       <header className="flex items-center justify-between border-b border-border px-6 py-4">
         <span className="text-base font-semibold tracking-tight">ICE TRACK</span>
         <div className="flex items-center gap-2">
-          <Link
-            to="/login"
-            className={buttonVariants({ variant: "ghost" })}
-          >
+          <Link to="/login" className={buttonVariants()}>
             Sign in
-          </Link>
-          <Link to="/signup" className={buttonVariants()}>
-            Create account
           </Link>
         </div>
       </header>
@@ -47,12 +41,6 @@ function Home() {
               className={buttonVariants({ size: "lg" })}
             >
               Sign in to get started
-            </Link>
-            <Link
-              to="/signup"
-              className={buttonVariants({ variant: "outline", size: "lg" })}
-            >
-              Create an account
             </Link>
           </div>
         </div>

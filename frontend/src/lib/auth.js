@@ -1,9 +1,11 @@
-// Client-side session storage: { user: { id, email }, session: { access_token,
-// refresh_token, expires_at, token_type } } as returned by POST /api/login.
+// Client-side session storage: { user: { id, email, role, org: { id, name } },
+// session: { access_token, expires_at, token_type } } as returned by
+// POST /api/login and invitation acceptance.
 //
 // There is no refresh endpoint (A2 decision): once expires_at passes the
 // session is treated as signed out and the user signs in again. The backend
-// enforces the same idle timeout and revocation server-side (GEN-007/008).
+// enforces the same idle timeout, revocation, and role checks server-side
+// (GEN-007/008, GEN-005) — the role here only drives what the UI shows.
 import { isExpired } from "./session";
 
 const STORAGE_KEY = "ice-track.session";
@@ -33,6 +35,17 @@ export function isSessionActive() {
 // Kept for callers that only need a boolean; prefer isSessionActive.
 export function isAuthenticated() {
   return isSessionActive();
+}
+
+// The signed-in user's profile (id, email, role, org), or null. UI-only:
+// the backend re-reads the profile on every request, so hiding admin-only
+// controls with these helpers is presentation, not enforcement.
+export function currentUser() {
+  return getSession()?.user ?? null;
+}
+
+export function isAdmin() {
+  return currentUser()?.role === "admin";
 }
 
 export function setSession(session) {

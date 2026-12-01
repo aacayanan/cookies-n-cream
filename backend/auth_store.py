@@ -1,10 +1,13 @@
-"""Password hashing and opaque session tokens (self-managed auth).
+"""Password hashing, opaque session tokens, and invitation tokens.
 
 Sessions live in the local `sessions` table, so logout revocation survives
 backend restarts and login_required verifies with one local DB lookup —
-no external auth service.
+no external auth service. Invitation tokens are stored hashed: they are
+256-bit random values, so a fast one-way hash is enough to make a DB leak
+useless while keeping verification cheap.
 """
 
+import hashlib
 import secrets
 import time
 
@@ -14,6 +17,14 @@ import db
 
 # 1 hour, matching the previous Supabase default access-token lifetime.
 SESSION_TTL_SECONDS = 3600
+
+# 7 days, per DEC-003.
+INVITATION_TTL_SECONDS = 7 * 24 * 3600
+
+
+def hash_token(token: str) -> str:
+    """SHA-256 hex digest for storing invitation tokens at rest."""
+    return hashlib.sha256(token.encode()).hexdigest()
 
 
 def hash_password(password: str) -> str:

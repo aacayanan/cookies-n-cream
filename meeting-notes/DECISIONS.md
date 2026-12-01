@@ -56,7 +56,34 @@ other organization orders (competitor sake)."*
 **Resulting acceptance criteria for B1:**
 - [ ] Permission matrix above is enforced server-side (403 on forbidden operations, deny-by-default for unknown roles — matches UT-016/UT-017/UT-018).
 - [ ] Every business table has an owning-organization column and queries filter member access to own rows only.
-- [ ] RLS policies written in a new timestamped migration encoding the matrix (R-001 mitigation).
+- [ ] ~~RLS policies written in a new timestamped migration encoding the matrix (R-001 mitigation).~~ Superseded by DEC-005: the backend is the only DB client and connects as table owner, so access control is enforced in the API layer (see Revision below).
+
+### Revision — B1, 2026-12-01 (org-based model)
+
+Decided in the B1 planning session with aacayanan; revises the framing
+above without rewriting history:
+
+- **Organizations are customer organizations**, and `admin` means **org
+  admin** — the top of the hierarchy. There is **no platform/super admin**
+  role in the app; the original matrix's "admin (supplier staff)" column is
+  read as the org admin.
+- The matrix is **org-scoped for both roles**: an admin sees and manages
+  only their own organization's records, not every organization's.
+- **Inventory is global supplier data**: every authenticated user can read
+  it, and **any org's admin** may write it (the old "admin full CRUD"
+  column).
+- New tenancy layer: `organizations` table; `profiles.org_id`; `customers`,
+  `orders`, `shipments`, `trouble_tickets` carry `org_id`
+  (`order_items`/`shipment_events` scope via their parent FK).
+- Enforcement is **API-layer only** (`login_required` profile checks +
+  `require_role` decorator, deny-by-default, 403 on forbidden ops, profile
+  re-read on every request so role changes/deactivation apply immediately).
+  RLS stays dropped per DEC-005.
+- **B1 also implements DEC-003's core** (invitation create/accept, 7-day
+  single-use tokens stored hashed, signup → 410, dev seed for the first
+  admin). The out-of-band org-provisioning link (create a new org + its
+  first admin) is deferred to the enterprise ticket; dev bootstrap is the
+  seed script.
 
 ---
 

@@ -8,8 +8,8 @@ export const IDLE_TIMEOUT_MS = 5 * 60 * 1000;
 // The backend returns expires_at in unix seconds; a value below 1e12 can't be
 // a millisecond timestamp before year ~33658, so treat small values as
 // seconds and large ones as milliseconds. A missing session or expires_at
-// (signup's auto sign-in can return null) is not treated as expired — expiry
-// can only be enforced when the backend supplied a timestamp.
+// is not treated as expired — expiry can only be enforced when the backend
+// supplied a timestamp.
 export function isExpired(session, nowSeconds) {
   if (!session || typeof session.expires_at !== "number") {
     return false;
