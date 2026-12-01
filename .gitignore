@@ -1,5 +1,7 @@
 docker-compose.override.yml
 .env
+docs/audit/*
+meeting-notes/ICE_TRACK_AGENT_AUDIT_BRIEF.md
 
 .DS_STORE
 CLAUDE.md
