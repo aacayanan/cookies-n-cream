@@ -199,12 +199,12 @@ Select one method discussed in class:
 | 1.1 Scope, requirements, and user flow      | Aaron / Alex             |              20 |            1 |              19 | Includes project scope and requirements organization                            |
 | 1.2 Screen and dashboard design             | Matthew — Design Manager |              20 |            3 |              17 | Includes dashboard, navigation, and main-screen designs                         |
 | 1.3 Technical and repository setup          | Tony / Nico / Marcos     |              40 |            10 |              30 | Includes React, Flask, Supabase, GitHub Workspace, and configuration management |
-| 1.4 Login, roles, navigation, and dashboard | Aaron / Tony             |              45 |            10 |              35 | Initial frontend and backend integration                                        |
+| 1.4 Login, roles, navigation, and dashboard | Aaron / Tony             |              45 |            13 |              32 | Initial frontend and backend integration; B1 RBAC + invitation flow (12/01/26)  |
 | 1.5 Customer, order, and inventory features | Tony / Nico              |              50 |            0 |              50 | Includes customer records, order entry, and inventory checking                  |
 | 1.6 Shipment tracking and trouble tickets   | Alex / Tony              |              40 |            4 |              36 | Includes activity logs and issue tracking                                       |
 | 1.7 Test planning and execution             | Patricia — Test Manager  |              35 |            4 |              31 | Includes test cases, requirements coverage, and defect testing                  |
 | 1.8 Documentation and final demonstration   | Aaron / All members      |              30 |            0 |              30 | Includes project documentation and presentation preparation                     |
-| **Total**                                   |                          |         **280** |       **32** |         **248** | Actuals rolled up from §11 Team Timesheets as of 10/29/26                       |
+| **Total**                                   |                          |         **280** |       **37** |         **243** | Actuals rolled up from §11 Team Timesheets as of 12/01/26                       |
 
 ---
 
@@ -225,10 +225,12 @@ The initial delivery will focus on the basic user flow, dashboard, authenticatio
 
 **Update (12/01/26):** The backend migrated off Supabase onto locally-hosted Postgres (DEC-005): self-managed auth (`users` table + bcrypt), opaque session tokens in a `sessions` table, and psycopg 3 data access. The session lifecycle (A2, GEN-007/008) is implemented: a 5-minute idle timeout (DEC-004, `SESSION_IDLE_TIMEOUT` env), expiry-aware client guard, server-side logout (`POST /api/logout`, durable revocation), cross-tab timer sync, and a top-right auto-sign-out countdown badge. Open signup remains temporarily; DEC-003 (invitation flow) retires it in a later ticket.
 
+**Update (12/01/26, ticket B1 — RBAC):** Role-based access control is implemented against the org-based revision of DEC-002 (see `meeting-notes/DECISIONS.md`): a new `organizations` tenancy layer (`profiles.org_id`; `customers`/`orders`/`shipments`/`trouble_tickets` carry `org_id`; inventory stays global), `login_required` now loads the caller's profile on every protected request (deny-by-default 403 for missing profiles, deactivated accounts barred, role changes take effect immediately), and a `require_role` decorator gates admin-only endpoints. Open signup is retired (DEC-003 core): `/api/signup` returns 410, replaced by the invitation flow — org-admin-only `POST /api/invitations` (7-day single-use tokens stored as SHA-256 hashes) and public `POST /api/invitations/<token>/accept` creating the account with the invited role + organization — plus a dev seed script (`backend/db/seed_dev.py`) for the first admin. Frontend: the session carries `role`/`org`, `/accept-invite` replaces `/signup`, and an admin-only Invitations page manages links (hidden for members; the backend enforces regardless). 71 pytest cases pass offline; the full matrix was verified end-to-end in Docker (admin invite → member accept → member 403 on admin ops → deactivation bars the next request).
+
 **Update (11/22/26):** Data endpoints are now enforced server-side: a `login_required` decorator on the backend verifies the `Authorization: Bearer` token against Supabase Auth and rejects unauthenticated, invalid, or expired requests with 401 (`/api/health`, `/api/login`, and `/api/signup` remain public). The `/api/inventory` table-name mismatch was fixed (`inventory_items`), and CORS is restricted to a configurable origin allowlist (`CORS_ORIGINS`). This closes the API-side halves of risks R-002 and R-005.
 
 
-#### Performance-Related RequirementsFor 7E, the detailed design section, should we add that we are adding Shad CN onto this project? I also don't really know what that section entails. For section 7F, informal design notes, I don't know what to put there. 
+#### Performance-Related Requirements
 
 The following performance requirements are preliminary and may be refined during later deliverables:
 * The login page should respond within approximately three seconds under normal usage.
@@ -264,9 +266,9 @@ The following performance requirements are preliminary and may be refined during
 
 | Requirement ID | Functional area / feature / use case                | Requirement                         | Allocation (Hardware/System Software/Application Software/User Process) | Increment/evolution | Priority    | Status |
 | -------------- | --------------------------------------------------- | ----------------------------------- | ----------------------------------------------------------------------- | ------------------- | ----------- | ------ |
-| REQ-001        | User account invitation and onboarding              | Application Software / User Process | Sprint 1                                                                | High                | Proposed    |        |
+| REQ-001        | User account invitation and onboarding              | Application Software / User Process | Sprint 1                                                                | High                | Implemented (B1, 12/01/26) |        |
 | REQ-002        | Secure login and logout                             | Application Software                | Sprint 1                                                                | Critical            | In progress |        |
-| REQ-003        | Role-based access for administrators and members    | Application Software                | Sprint 1                                                                | Critical            | Proposed    |        |
+| REQ-003        | Role-based access for administrators and members    | Application Software                | Sprint 1                                                                | Critical            | Implemented (B1, 12/01/26) |        |
 | REQ-004        | Dashboard and navigation                            | Application Software                | Sprint 1                                                                | Critical            | In progress |        |
 | REQ-005        | Customer creation and customer viewing              | Application Software / User Process | Sprint 1                                                                | High                | Proposed    |        |
 | REQ-006        | Order entry and order status management             | Application Software / User Process | Sprint 2                                                                | Critical            | Proposed    |        |
@@ -328,9 +330,9 @@ The requirements are organized around the main ICE TRACK workflow and can be all
 
 | Project-specific component | Purpose and scope | Responsibilities | Connected components | Connector/interface |
 |---|---|---|---|---|
-| React SPA (`frontend/`) | All user-facing pages: landing, login, signup, dashboard, customers, orders, inventory, shipments, trouble tickets, account | Routing (react-router), form input and validation, session storage in localStorage, rendering | Flask REST API | JSON over HTTP (`fetch`, CORS; `VITE_API_URL`, default `http://127.0.0.1:5000`) |
-| Flask REST API (`backend/app.py`) | Single backend service owning auth and data access | `/api/health`, `/api/login`, `/api/signup`, `/api/logout`, `/api/inventory`; request validation, honest error mapping, bcrypt password hashing (`backend/auth_store.py`), session issuance/verification/revocation, DEC-004 idle timeout | React SPA (client), local Postgres (server) | JSON over HTTP from the frontend; psycopg 3 via the `backend/db/connection.py` seam |
-| Local Postgres (`db` Docker service) | Relational database, Postgres 17 | 10 tables (`users`, `sessions`, `profiles`, `customers`, `inventory_items`, `orders`, `order_items`, `shipments`, `shipment_events`, `trouble_tickets`), 5 enums, `set_updated_at` triggers, indexes | Flask REST API | `DATABASE_URL` (localhost:5432 host-side, `db:5432` inside Compose) |
+| React SPA (`frontend/`) | All user-facing pages: landing, login, accept-invite, dashboard, customers, orders, inventory, shipments, trouble tickets, invitations (admin), account | Routing (react-router), form input and validation, session storage in localStorage (role/org aware), rendering | Flask REST API | JSON over HTTP (`fetch`, CORS; `VITE_API_URL`, default `http://127.0.0.1:5000`) |
+| Flask REST API (`backend/app.py`) | Single backend service owning auth, roles, and data access | `/api/health`, `/api/login`, `/api/logout`, `/api/inventory`, `/api/invitations` (create/list, org-admin-only), `POST /api/invitations/<token>/accept` (public); `/api/signup` retired (410). Request validation, honest error mapping, bcrypt password hashing (`backend/auth_store.py`), session issuance/verification/revocation, DEC-004 idle timeout, per-request profile checks + `require_role` (GEN-005, DEC-002 matrix) | React SPA (client), local Postgres (server) | JSON over HTTP from the frontend; psycopg 3 via the `backend/db/connection.py` seam |
+| Local Postgres (`db` Docker service) | Relational database, Postgres 17 | 12 tables (`users`, `sessions`, `organizations`, `profiles`, `invitations`, `customers`, `inventory_items`, `orders`, `order_items`, `shipments`, `shipment_events`, `trouble_tickets`), 5 enums, `set_updated_at` triggers, indexes | Flask REST API | `DATABASE_URL` (localhost:5432 host-side, `db:5432` inside Compose) |
 | Schema-as-code (`backend/db/init/01_schema.sql`) | Versioned schema, auto-applied on first container start | Tables, enums, indexes, triggers; manual fallback `psql "$DATABASE_URL" -f ...` | Local Postgres | `docker-entrypoint-initdb.d` mount |
 
 ### 7.b. Database Design
@@ -339,17 +341,19 @@ The requirements are organized around the main ICE TRACK workflow and can be all
 
 [database-erd.pdf](https://github.com/user-attachments/files/34155091/database-erd.pdf)
 
-**Source:** `backend/db/init/01_schema.sql` — ported 12/01/26 from `supabase/migrations/20261024000000_initial_schema.sql` (original authored by Marcos Munez, commit `491aada`, 10/25/26). The schema defines **10 tables** (the original 8 plus `users` and `sessions`) and **5 enums** (`user_role`, `order_status`, `shipment_status`, `ticket_priority`, `ticket_status`), auto-applied by the Compose `db` service on first start.
+**Source:** `backend/db/init/01_schema.sql` — ported 12/01/26 from `supabase/migrations/20261024000000_initial_schema.sql` (original authored by Marcos Munez, commit `491aada`, 10/25/26). The schema defines **12 tables** (the original 8 plus `users`, `sessions`, `organizations`, and `invitations` — the latter two added by ticket B1) and **5 enums** (`user_role`, `order_status`, `shipment_status`, `ticket_priority`, `ticket_status`), auto-applied by the Compose `db` service on first start.
 
 **Design notes:**
 
-- **(Updated 12/01/26)** Credentials live in the team-owned `users` table (bcrypt password hashes, unique email); the application-facing `profiles` table extends it 1:1 and holds the app role (`admin`/`member`). The Supabase-specific `on_auth_user_created` trigger and `handle_new_user()` were removed — the signup endpoint inserts the user and profile rows in one transaction instead.
+- **(New 12/01/26, B1 — tenancy)** `organizations` is the customer-organization layer: `profiles.org_id` places every account in one org, and `customers`, `orders`, `shipments`, and `trouble_tickets` each carry `org_id` (own-org visibility is enforced by API-layer query scoping — both roles see only their own org's rows; the org admin is *not* a super admin). `inventory_items` stays global (supplier data; any org admin may write it). Child tables (`order_items`, `shipment_events`) scope via their parent FK.
+- **(New 12/01/26, B1 — invitations)** `invitations` stores single-use links: the token is stored as a SHA-256 hash (`token_hash` unique), `expires_at` is 7 days out (DEC-003), and `accepted_at is null` means pending. Acceptance runs in one transaction (user + profile with the invited role/org + `accepted_at` update guarded by `accepted_at is null`, making concurrent double-accept fail cleanly).
+- **(Updated 12/01/26)** Credentials live in the team-owned `users` table (bcrypt password hashes, unique email); the application-facing `profiles` table extends it 1:1 and holds the app role (`admin`/`member`), `org_id`, and `is_active`. Account creation happens only via invitation acceptance or the dev seed — both insert the user and profile rows in one transaction.
 - **(New 12/01/26)** `sessions` stores one row per backend-issued opaque token (`token` text PK, `user_id` FK cascade, `expires_at`, `revoked_at`, `last_seen_at`). Logout marks the row revoked — revocation is durable across backend restarts; `login_required` resolves a Bearer token with one local join (no external auth service).
 - A `set_updated_at` trigger maintains `updated_at` on the seven mutable tables; `shipment_events` is append-only and has no `updated_at`.
 - `order_items.line_total` is a generated column (`quantity * unit_price`); unique constraints enforce one line per item per order and unique SKUs/tracking numbers.
 - Referential rules: deleting an order cascades to its items and shipments; items referenced by orders and inventory referenced by order lines are `restrict`; `created_by`/`assigned_to` are `set null` so history survives user deletion.
 - 14 indexes cover foreign keys and workflow columns (`status`, `category`, `assigned_to`), plus `shipment_events(shipment_id, occurred_at desc)` for shipment timelines.
-- Row-level security was **dropped in the migration (12/01/26)**: with Supabase/PostgREST gone, the Flask backend is the only database client and connects as the table owner, so RLS would be inert. Access control is enforced in the API layer (`login_required`, and role checks once D1 lands). The old "RLS enabled, no policies" posture applied only to the Supabase-hosted deployment.
+- Row-level security was **dropped in the migration (12/01/26)**: with Supabase/PostgREST gone, the Flask backend is the only database client and connects as the table owner, so RLS would be inert. Access control is enforced in the API layer — `login_required` loads the profile per request and `require_role` gates admin-only endpoints (implemented in B1, 12/01/26, per the DEC-002 revision). The old "RLS enabled, no policies" posture applied only to the Supabase-hosted deployment.
 
 #### Database Dictionary
 
@@ -358,13 +362,19 @@ The requirements are organized around the main ICE TRACK workflow and can be all
 
 | Table | Field / attribute | Data type | Constraints | Primary key? | Foreign key / reference | Indexed? | Definition |
 |---|---|---|---|:---:|---|:---:|---|
+| organizations | id | uuid | NOT NULL, default `gen_random_uuid()` | ☑ | | ☐ | Customer organization identifier |
+| organizations | name | text | NOT NULL, unique, non-blank check | ☐ | | ☑ | Organization name |
+| organizations | created_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Record creation time |
+| organizations | updated_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Last update, maintained by trigger |
 | profiles | id | uuid | NOT NULL, cascade delete | ☑ | users(id) | ☐ | Profile for each locally-managed user |
-| profiles | full_name | text | NOT NULL | ☐ | | ☐ | Display name, set from signup metadata |
+| profiles | org_id | uuid | NOT NULL, on delete restrict | ☐ | organizations(id) | ☑ | Organization the account belongs to |
+| profiles | full_name | text | NOT NULL | ☐ | | ☐ | Display name, set at invitation acceptance |
 | profiles | role | user_role | NOT NULL, default `member` | ☐ | | ☐ | Application role: admin or member |
 | profiles | is_active | boolean | NOT NULL, default true | ☐ | | ☐ | Inactive accounts are disabled |
 | profiles | created_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Record creation time |
 | profiles | updated_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Last update, maintained by trigger |
 | customers | id | uuid | NOT NULL, default `gen_random_uuid()` | ☑ | | ☐ | Customer record identifier |
+| customers | org_id | uuid | NOT NULL, on delete restrict | ☐ | organizations(id) | ☑ | Owning organization |
 | customers | name | text | NOT NULL, non-blank check | ☐ | | ☐ | Customer/company name |
 | customers | email | text | | ☐ | | ☐ | Contact email |
 | customers | phone | text | | ☐ | | ☐ | Contact phone |
@@ -390,6 +400,7 @@ The requirements are organized around the main ICE TRACK workflow and can be all
 | inventory_items | created_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Record creation time |
 | inventory_items | updated_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Last update, maintained by trigger |
 | orders | id | uuid | NOT NULL, default `gen_random_uuid()` | ☑ | | ☐ | Order identifier |
+| orders | org_id | uuid | NOT NULL, on delete restrict | ☐ | organizations(id) | ☑ | Owning organization |
 | orders | order_number | bigint | generated always as identity, unique | ☐ | | ☑ | Human-readable sequential order number |
 | orders | customer_id | uuid | NOT NULL, on delete restrict | ☐ | customers(id) | ☑ | Customer who placed the order |
 | orders | status | order_status | NOT NULL, default `pending` | ☐ | | ☑ | Workflow status of the order |
@@ -406,6 +417,7 @@ The requirements are organized around the main ICE TRACK workflow and can be all
 | order_items | created_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Record creation time |
 | order_items | updated_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Last update, maintained by trigger |
 | shipments | id | uuid | NOT NULL, default `gen_random_uuid()` | ☑ | | ☐ | Shipment identifier |
+| shipments | org_id | uuid | NOT NULL, on delete restrict | ☐ | organizations(id) | ☑ | Owning organization |
 | shipments | order_id | uuid | NOT NULL, on delete cascade | ☐ | orders(id) | ☑ | Order being shipped |
 | shipments | carrier | text | | ☐ | | ☐ | Shipping carrier name |
 | shipments | tracking_number | text | unique | ☐ | | ☑ | Carrier tracking number |
@@ -425,6 +437,7 @@ The requirements are organized around the main ICE TRACK workflow and can be all
 | shipment_events | created_by | uuid | on delete set null | ☐ | profiles(id) | ☐ | Profile that recorded the event |
 | shipment_events | created_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Record creation time |
 | trouble_tickets | id | uuid | NOT NULL, default `gen_random_uuid()` | ☑ | | ☐ | Ticket identifier |
+| trouble_tickets | org_id | uuid | NOT NULL, on delete restrict | ☐ | organizations(id) | ☑ | Owning organization |
 | trouble_tickets | ticket_number | bigint | generated always as identity, unique | ☐ | | ☑ | Human-readable sequential ticket number |
 | trouble_tickets | order_id | uuid | on delete set null, nullable | ☐ | orders(id) | ☑ | Related order, if any |
 | trouble_tickets | shipment_id | uuid | on delete set null, nullable | ☐ | shipments(id) | ☑ | Related shipment, if any |
@@ -437,12 +450,25 @@ The requirements are organized around the main ICE TRACK workflow and can be all
 | trouble_tickets | resolved_at | timestamptz | | ☐ | | ☐ | Time the ticket was resolved |
 | trouble_tickets | created_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Record creation time |
 | trouble_tickets | updated_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Last update, maintained by trigger |
+| invitations | id | uuid | NOT NULL, default `gen_random_uuid()` | ☑ | | ☐ | Invitation identifier |
+| invitations | org_id | uuid | NOT NULL, on delete cascade | ☐ | organizations(id) | ☑ | Organization the invitee joins |
+| invitations | email | text | NOT NULL, non-blank check | ☐ | | ☐ | Invitee's email address |
+| invitations | role | user_role | NOT NULL, default `member` | ☐ | | ☐ | Role the new account will receive |
+| invitations | token_hash | text | NOT NULL, unique | ☐ | | ☑ | SHA-256 hash of the single-use token (raw token never stored) |
+| invitations | expires_at | timestamptz | NOT NULL | ☐ | | ☐ | Expiry (7 days after creation, DEC-003) |
+| invitations | accepted_at | timestamptz | | ☐ | | ☐ | When used; null = still pending |
+| invitations | invited_by | uuid | on delete set null | ☐ | profiles(id) | ☐ | Admin who issued the invitation |
+| invitations | created_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Record creation time |
 
 #### Relationships
 
 | Parent table | Child table | Cardinality | Foreign key | Description |
 |---|---|---|---|---|
-| users | profiles | 1:1 | profiles.id → users(id) on delete cascade | Profile inserted in the same transaction as the user at signup |
+| organizations | profiles | 1:N | profiles.org_id → organizations(id) on delete restrict | Every account belongs to one customer organization |
+| organizations | customers / orders / shipments / trouble_tickets | 1:N | `<table>`.org_id → organizations(id) on delete restrict | Org-owned records; API-layer queries scope both roles to own-org rows |
+| organizations | invitations | 1:N | invitations.org_id → organizations(id) on delete cascade | Accepted invitations create accounts in the inviting org |
+| profiles | invitations | 1:N | invitations.invited_by → profiles(id) | Admin who issued each invitation |
+| users | profiles | 1:1 | profiles.id → users(id) on delete cascade | Profile inserted in the same transaction as the user (seed or invitation acceptance) |
 | profiles | customers | 1:N | customers.created_by → profiles(id) | Audit trail of who created each customer |
 | profiles | inventory_items | 1:N | inventory_items.created_by → profiles(id) | Audit trail of who created each item |
 | profiles | orders | 1:N | orders.created_by → profiles(id) | Audit trail of who entered each order |
@@ -488,40 +514,49 @@ The frontend uses **Tailwind CSS v4** with **shadcn/ui** components (on Base UI 
 
 #### Frontend component structure
 
-- `App.jsx` — route table in two groups: public (`/`, `/login`, `/signup`, `/onboarding`) and a protected layout route rendering `AppLayout` (`/dashboard`, `/customers`, `/orders`, `/inventory`, `/shipments`, `/trouble-tickets`, `/account`); unknown paths redirect to `/`.
-- `AppLayout.jsx` — sidebar shell holding a single `NAV_ITEMS` array (label, path, icon), active-link styling, a session guard (`useSessionGuard`: expiry check on a 15s interval, activity listeners feeding the shared idle timer, `storage`-event sync across tabs), sign-out (calls `POST /api/logout` server-side before clearing locally), and the **`IdleTimeoutBadge`** — a fixed top-right overlay showing the auto-sign-out countdown (reads the shared last-activity key each tick, follows other tabs' activity, warning styling under 60s remaining, `role="timer"`). Adding a page = one `NAV_ITEMS` entry + one `<Route>`.
-- `lib/auth.js` — session helpers over `localStorage` under the key `ice-track.session`; stores `{ user, session }` as returned by the API; expiry-aware `isSessionActive()` (expired sessions are cleared on read) and a shared `ice-track.lastActivity` key implementing the one cross-tab idle timer (DEC-004).
+- `App.jsx` — route table in two groups: public (`/`, `/login`, `/accept-invite`, `/onboarding`; `/signup` redirects to `/login` — signup retired per DEC-003) and a protected layout route rendering `AppLayout` (`/dashboard`, `/customers`, `/orders`, `/inventory`, `/shipments`, `/trouble-tickets`, `/invitations`, `/account`); unknown paths redirect to `/`.
+- `AppLayout.jsx` — sidebar shell holding a single `NAV_ITEMS` array (label, path, icon, optional `adminOnly`), active-link styling, a session guard (`useSessionGuard`: expiry check on a 15s interval, activity listeners feeding the shared idle timer, `storage`-event sync across tabs), sign-out (calls `POST /api/logout` server-side before clearing locally), and the **`IdleTimeoutBadge`** — a fixed top-right overlay showing the auto-sign-out countdown (reads the shared last-activity key each tick, follows other tabs' activity, warning styling under 60s remaining, `role="timer"`). `adminOnly` entries (Invitations) render only for admins — presentation only, the backend enforces the role regardless. Adding a page = one `NAV_ITEMS` entry + one `<Route>`.
+- `lib/auth.js` — session helpers over `localStorage` under the key `ice-track.session`; stores `{ user, session }` as returned by the API (`user` now carries `role` and `org {id, name}`); expiry-aware `isSessionActive()` (expired sessions are cleared on read), `currentUser()`/`isAdmin()` role helpers, and a shared `ice-track.lastActivity` key implementing the one cross-tab idle timer (DEC-004).
 - `lib/session.js` — pure `isExpired`/`isIdle` helpers (clock-injected, unit-tested with vitest fake timers); `IDLE_TIMEOUT_MS` = 5 minutes (DEC-004).
-- `lib/api.js` — `apiFetch(url, options)`: attaches `Authorization: Bearer <token>`, and on 401 clears the session and redirects to `/login?reason=expired`. New data pages should use it instead of raw `fetch`.
+- `lib/api.js` — `apiFetch(url, options)`: attaches `Authorization: Bearer <token>`; on 401 clears the session and redirects to `/login?reason=expired`; on a 403 "Account is deactivated" clears the session and redirects to `/login?reason=deactivated` (other 403s pass through for the page to surface). New data pages should use it instead of raw `fetch`.
+- `pages/AcceptInvite.jsx` — public invitation-acceptance page (replaces `Signup.jsx`): takes the single-use token from the query string, collects full name + password, POSTs to the accept endpoint, and signs in on 201; used/expired/unknown tokens show the server error plus a pointer back to the administrator.
+- `pages/InviteUsers.jsx` — admin-only invitation management: create form (email + role), a copy-to-clipboard one-time invite link (the raw token is shown exactly once), and the org's invitation history with pending/used/expired status.
 
 #### API contract (Flask, `backend/app.py`)
 
-*(Updated 12/01/26 for the local-Postgres migration.)*
+*(Updated 12/01/26 for the local-Postgres migration; updated again 12/01/26 for B1 — RBAC + invitation flow.)*
 
 | Endpoint | Request | Success | Errors |
 |---|---|---|---|
 | `GET /api/health` | — | 200 `{"status":"ok"}` | — |
-| `POST /api/login` | `{email, password}` | 200 `{message, user:{id,email}, session:{access_token, expires_at, token_type}}` | 400 validation · 401 invalid credentials · 502 unexpected · 503 database unreachable |
-| `POST /api/signup` | `{full_name, email, password}` | 201 `{message, user, session}` (user + profile inserted in one transaction, session issued immediately) | 400 validation/short password · 409 email exists · 502 unexpected · 503 database unreachable |
+| `POST /api/login` | `{email, password}` | 200 `{message, user:{id,email,role,org:{id,name}}, session:{access_token, expires_at, token_type}}` | 400 validation · 401 invalid credentials · 401 deactivated account · 502 unexpected · 503 database unreachable |
+| `POST /api/signup` | any | — | **410** — retired (DEC-003); "Signup is by invitation only" |
 | `POST /api/logout` | `Authorization: Bearer <token>` | 204 (idempotent; session row revoked + in-memory `revoked_tokens` fast path) | 401 missing/malformed Bearer |
-| `GET /api/inventory` | `Authorization: Bearer <token>` | 200 `{"data":[...]}` from `inventory_items` (`unit_price` cast to float8 for JSON) | 401 missing/malformed, unknown/expired/revoked token, or idle timeout · 500 query failed · 503 database unreachable |
+| `GET /api/inventory` | `Authorization: Bearer <token>` | 200 `{"data":[...]}` from `inventory_items` (`unit_price` cast to float8 for JSON) — both roles | 401 missing/malformed, unknown/expired/revoked token, or idle timeout · 403 deactivated/not-configured account · 500 query failed · 503 database unreachable |
+| `POST /api/invitations` | Bearer + `{email, role}` (admin only) | 201 `{message, invitation, invite_url}` — `invite_url` carries the raw token exactly once; the DB stores only its SHA-256 hash; `org_id` is always the caller's own org | 400 blank email / role not member·admin · 401 unauthenticated · 403 non-admin · 409 duplicate pending invite · 502/503 |
+| `GET /api/invitations` | Bearer (admin only) | 200 `{"data":[...]}` — own-org invitations, newest first | 401 · 403 non-admin · 503 |
+| `POST /api/invitations/<token>/accept` | `{full_name, password}` (public) | 201 `{message, user:{...role, org}, session}` — account created with the invited role + org; invitation marked used in the same transaction | 400 blank name / short password · 404 unknown token · 410 used or expired · 409 email already has an account · 502/503 |
 
-Route pattern: validate input → query via the `db` seam → JSON response with explicit status code; failures map to friendly messages (`UniqueViolation` → 409, `psycopg.OperationalError` → 503 "Database is unavailable"). Data endpoints are wrapped in a `login_required` decorator that resolves the Bearer token against the local `sessions` table (expiry + revocation checked locally — no network call), enforces the DEC-004 idle timeout, and stores the authenticated user on `flask.g` (role checks will build on it); browser origins are restricted to the comma-separated `CORS_ORIGINS` allowlist (default: the Vite dev server).
+Route pattern: validate input → query via the `db` seam → JSON response with explicit status code; failures map to friendly messages (`UniqueViolation` → 409, `psycopg.OperationalError` → 503 "Database is unavailable"). Data endpoints are wrapped in a `login_required` decorator that resolves the Bearer token against the local `sessions` table (expiry + revocation checked locally — no network call), enforces the DEC-004 idle timeout, then loads the caller's profile (role, org, `is_active`) **per request** — a missing profile is denied by default (403), a deactivated account is barred (403), and role changes take effect on the next request with no stale caching. Admin-only endpoints stack `@require_role("admin")` after `@login_required` (403 otherwise, GEN-005); org-scoped queries filter on `g.user["org_id"]`. Browser origins are restricted to the comma-separated `CORS_ORIGINS` allowlist (default: the Vite dev server).
 
-#### Authentication flow
+#### Authentication and account lifecycle
 
-*(Updated 12/01/26 — self-managed auth; Supabase Auth no longer involved.)*
+*(Updated 12/01/26 — self-managed auth; Supabase Auth no longer involved. Updated again 12/01/26, B1 — invitation-only account creation and per-request role enforcement.)*
 
-1. **Signup**: backend bcrypt-hashes the password and inserts the `users` + `profiles` rows in one transaction (duplicate email → 409), then issues an opaque session token (`secrets.token_urlsafe(32)`) stored in `sessions` with a 1-hour expiry, returned as `expires_at` in unix seconds. Open signup is temporary — DEC-003 replaces it with invitations.
-2. **Login**: email lookup + `bcrypt.checkpw`; wrong password or unknown email both return 401 "Invalid email or password". A fresh login seeds the idle timer.
-3. **Authenticated requests**: frontend sends `Authorization: Bearer <token>` (via `apiFetch`); `login_required` resolves the token against `sessions` (expiry, revocation) and enforces the 5-minute idle timeout, resetting it on every authenticated request (DEC-004).
-4. **Logout**: `POST /api/logout` marks the session row revoked (durable across restarts) and clears the in-memory fast path; the frontend then clears `localStorage` and redirects.
-5. **Expiry (no refresh)**: when `expires_at` passes, the session is treated as signed out and the user signs in again — the A2 decision (refresh endpoint deferred); `isSessionActive()` clears expired sessions on read.
-6. Frontend stores the `{user, session}` block in `localStorage` and routes to `/dashboard`; `AppLayout` guards protected routes client-side with the session guard + countdown badge.
+1. **Account creation (invitation only, DEC-003)**: an org admin creates an invitation (`POST /api/invitations`, admin-only); the raw single-use token is returned once and only its SHA-256 hash is stored. The invitee opens `/accept-invite?token=...`, sets name + password; the backend inserts `users` + `profiles` (with the invited role and org) and marks the invitation used, all in one transaction, then issues a session. The first admin is seeded (`backend/db/seed_dev.py`), never invited. Open signup returns 410.
+2. **Login**: email lookup + `bcrypt.checkpw`; wrong password or unknown email both return 401 "Invalid email or password"; a deactivated account with correct credentials returns 401 "Account is deactivated". A fresh login seeds the idle timer.
+3. **Authenticated requests**: frontend sends `Authorization: Bearer <token>` (via `apiFetch`); `login_required` resolves the token against `sessions` (expiry, revocation), enforces the 5-minute idle timeout, then loads the profile — role, org, `is_active` — so role changes and deactivation take effect on the very next request (GEN-005).
+4. **Role enforcement**: `require_role` stacks after `login_required` for admin-only endpoints (403 for members and unknown roles, deny-by-default); org-scoped data queries filter on `g.user["org_id"]` per the DEC-002 matrix.
+5. **Logout**: `POST /api/logout` marks the session row revoked (durable across restarts) and clears the in-memory fast path; the frontend then clears `localStorage` and redirects.
+6. **Expiry (no refresh)**: when `expires_at` passes, the session is treated as signed out and the user signs in again — the A2 decision (refresh endpoint deferred); `isSessionActive()` clears expired sessions on read. A 403 "Account is deactivated" also ends the client session.
+7. Frontend stores the `{user, session}` block in `localStorage` (user carries `role` + `org`) and routes to `/dashboard`; `AppLayout` guards protected routes client-side with the session guard + countdown badge, and `isAdmin()` hides admin-only UI (presentation only — the backend enforces regardless).
 
 ### 7.f. Informal Design Notes
 
 - **(12/01/26) Why we left Supabase**: the cloud project was paused and the team lost account access, blocking all development. DEC-005 migrated to local Postgres; the former admin-API-signup and email-confirmation workarounds below are historical.
+- **(12/01/26, B1) Roles live in the profile, not the token**: the session token stays an opaque string with no role claim — `login_required` re-reads `profiles` on every protected request, so promoting/demoting/deactivating an account takes effect on that user's next request with no token reissue. The frontend's `isAdmin()` only drives what the UI shows; every admin endpoint re-checks server-side.
+- **(12/01/26, B1) Invitation tokens are stored hashed** (SHA-256): a DB leak yields no usable invite links, and verification stays a cheap one-way hash — the 256-bit random token means bcrypt is unnecessary here (unlike passwords). The raw token appears exactly once, in the create-invitation response, so the admin UI renders it as a copy-to-clipboard link (no email infra exists).
+- **(12/01/26, B1) No super admin, by decision**: the DEC-002 revision makes `admin` an *org* admin — the top of the hierarchy. Both roles see only their own org's records; global inventory is readable by everyone and writable by any org admin. The out-of-band org-provisioning link (new org + first admin) is deferred; dev bootstrap is `backend/db/seed_dev.py`.
 - **Honest error mapping** (retained principle): login distinguishes "invalid credentials" (401) from other failures instead of masking everything; under local auth the "email not confirmed" distinction disappeared because there is no email confirmation.
 - **Sessions live in `localStorage`** (`ice-track.session`): no refresh endpoint by decision (A2) — expired tokens are treated as signed out and the user signs in again; expiry is enforced client-side (`isSessionActive`) and server-side (`sessions.expires_at`). httpOnly cookies remain a possible hardening step (§9 open item).
 - **Data endpoints require a valid session token** (commit `61f872e`, 11/22/26; reworked 12/01/26): `login_required` in `app.py` returns 401 on a missing/malformed `Authorization` header and resolves the Bearer token against the local `sessions` table — expiry and revocation are checked locally with no network call. The verified user lands on `flask.g` for the upcoming role checks (D1).
@@ -555,10 +590,10 @@ Route pattern: validate input → query via the `db` seam → JSON response with
 
 ### 8.b. Unit Test Plan
 
-Test suite: `backend/tests/` (pytest) — `test_login.py`, `test_signup.py`, `test_inventory.py`, `test_logout.py`, `test_idle_timeout.py`. Run with `cd backend && source env/bin/activate && python -m pytest tests/ -v`. The database seam is monkeypatched (`fake_db` fixture in `conftest.py` — a SQL-keyword router returning canned rows), so no `.env` or live database is required. The frontend has a small vitest suite (`cd frontend && npm test`) covering the pure session helpers with fake timers.
+Test suite: `backend/tests/` (pytest) — `test_login.py`, `test_signup.py`, `test_inventory.py`, `test_logout.py`, `test_idle_timeout.py`, `test_rbac.py`, `test_invitations.py`. Run with `cd backend && source env/bin/activate && python -m pytest tests/ -v`. The database seam is monkeypatched (`fake_db` fixture in `conftest.py` — a SQL-keyword router returning canned rows, with an `auth` fixture factory for admin/member callers), so no `.env` or live database is required. The frontend has a small vitest suite (`cd frontend && npm test`) covering the pure session helpers with fake timers.
 
 > [!note] Implemented vs. planned
-> **UT-001–UT-011** (health/login) and **UT-033–UT-041** (signup) are implemented and passing as of build `c568b28` — 32 pytest cases (the validation rows are parametrized), executed 10/29/26. **UT-042–UT-047** (data-endpoint authentication, the inventory read, and CORS) are implemented and passing as of build `61f872e` — 45 pytest cases, executed 11/22/26. **Update 12/01/26:** the Supabase→local-Postgres migration rewrote the suite against the new DB seam — **55 pytest cases** now pass offline. Message changes ripple through older rows: 503 is now "Database is unavailable" (UT-010/UT-040/UT-045), the 403 unconfirmed-email case is removed (UT-033 — no email confirmation exists locally), signup no longer has an auto-sign-in fallback (UT-037 — the session is issued in the same transaction), and the session payload drops `refresh_token`. Logout and idle-timeout coverage (UT-012/UT-013/UT-015 territory) is now implemented and passing (`test_logout.py`, `test_idle_timeout.py` — controllable-clock tests), plus frontend vitest coverage for `isExpired`/`isIdle`. **UT-012–UT-032** beyond logout (roles, invitations, customers, orders) remain planned for endpoints not built yet — added by Patricia Alfonso in commit `0cf6f9c`, 10/28/26.
+> **UT-001–UT-011** (health/login) and **UT-033–UT-041** (signup) are implemented and passing as of build `c568b28` — 32 pytest cases (the validation rows are parametrized), executed 10/29/26. **UT-042–UT-047** (data-endpoint authentication, the inventory read, and CORS) are implemented and passing as of build `61f872e` — 45 pytest cases, executed 11/22/26. **Update 12/01/26:** the Supabase→local-Postgres migration rewrote the suite against the new DB seam — **55 pytest cases** now pass offline. Message changes ripple through older rows: 503 is now "Database is unavailable" (UT-010/UT-040/UT-045), the 403 unconfirmed-email case is removed (UT-033 — no email confirmation exists locally), signup no longer has an auto-sign-in fallback (UT-037 — the session is issued in the same transaction), and the session payload drops `refresh_token`. Logout and idle-timeout coverage (UT-012/UT-013/UT-015 territory) is now implemented and passing (`test_logout.py`, `test_idle_timeout.py` — controllable-clock tests), plus frontend vitest coverage for `isExpired`/`isIdle`. **Update 12/01/26 (B1):** **UT-016–UT-023** (role checks and the invitation lifecycle) are now implemented and passing (`test_rbac.py`, `test_invitations.py`) — **71 pytest cases** pass offline. Signup is retired per DEC-003, so `test_signup.py` was rewritten as a 410-retirement test (UT-034–UT-041 are superseded — no account is ever created through that route). **UT-024–UT-032** (customers, orders) remain planned for endpoints not built yet — added by Patricia Alfonso in commit `0cf6f9c`, 10/28/26.
 
 | Test ID | Unit/component | Objective | Setup / data | Procedure | Expected result | Requirement(s) |
 |---|---|---|---|---|---|---|
@@ -617,7 +652,7 @@ Test suite: `backend/tests/` (pytest) — `test_login.py`, `test_signup.py`, `te
 
 ### 8.d. Unit Test / Retest Results
 
-Executed 10/29/26 against build `c568b28` with `python -m pytest tests/ -v`: **32 passed** (0.16s). Rows UT-012–UT-032 are not executed — those endpoints are not implemented yet. Re-executed 11/22/26 against build `61f872e`: **45 passed** (0 failed) — the original 32 still pass, plus the new UT-042–UT-047 authentication/CORS cases. Re-executed 12/01/26 after the local-Postgres migration: **55 passed** — the suite was rewritten against the `db` seam (older result rows below reflect the Supabase-era messages and are superseded where noted in §8.b).
+Executed 10/29/26 against build `c568b28` with `python -m pytest tests/ -v`: **32 passed** (0.16s). Rows UT-012–UT-032 are not executed — those endpoints are not implemented yet. Re-executed 11/22/26 against build `61f872e`: **45 passed** (0 failed) — the original 32 still pass, plus the new UT-042–UT-047 authentication/CORS cases. Re-executed 12/01/26 after the local-Postgres migration: **55 passed** — the suite was rewritten against the `db` seam (older result rows below reflect the Supabase-era messages and are superseded where noted in §8.b). Re-executed 12/01/26 after B1 (RBAC + invitation flow): **71 passed** (0 failed, ~2s, fully offline) — UT-016–UT-023 now covered by `test_rbac.py` and `test_invitations.py`, plus the signup 410-retirement test and updated login/inventory/logout/idle fixtures for the per-request profile check.
 
 | Test ID | Build/version | Execution date | Tester | Actual result | Pass/fail | Defect ID | Retest result |
 |---|---|---|---|---|:---:|---|---|
@@ -647,6 +682,14 @@ Executed 10/29/26 against build `c568b28` with `python -m pytest tests/ -v`: **3
 | UT-045 | 61f872e | 11/22/26 | Aaron | 503, `{"error":"Supabase is not configured"}` — as expected | Pass | — | — |
 | UT-046 | 61f872e | 11/22/26 | Aaron | Health 200; login/signup 400 validation, no 401 — as expected | Pass | — | — |
 | UT-047 | 61f872e | 11/22/26 | Aaron | Allowed origin echoed; unlisted origin gets no `Access-Control-Allow-Origin` — as expected | Pass | — | — |
+| UT-016 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron | Admin passes the `require_role` check (request reaches view validation, 400) — as expected | Pass | — | — |
+| UT-017 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron | Member → `POST /api/invitations` → 403 "You do not have permission to perform this action"; nothing written — as expected | Pass | — | — |
+| UT-018 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron | Missing profile row → 403 "Account is not configured"; unknown role string → 403 (deny-by-default) — as expected | Pass | — | — |
+| UT-019 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron | Admin creates invitation → 201; stored token param is the SHA-256 hash ≠ raw token in `invite_url`; expiry ≈ +7 days; `org_id` forced to the caller's org — as expected | Pass | — | — |
+| UT-020 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron | Member and unauthenticated create → 403/401 respectively — as expected | Pass | — | — |
+| UT-021 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron | Blank email → 400; role outside member/admin → 400; duplicate pending invite → 409 — as expected | Pass | — | — |
+| UT-022 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron | Valid token accept → 201; profile inserted with the invited role + org; invitation marked used in the same transaction — as expected | Pass | — | — |
+| UT-023 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron | Unknown token → 404; used → 410; expired → 410; short password → 400; duplicate email → 409; no account created in any failure case — as expected | Pass | — | — |
 
 ### 8.e. Integration Test Plan
 
@@ -692,16 +735,11 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 
 | Risk / issue ID | Description | Category | Probability | Impact | Priority | Mitigation / resolution plan | Owner | Target date | Status |
 |---|---|---|---|---|---|---|---|---|---|
-| R-001 | All 8 tables have row-level security **enabled with no policies**, and the backend's `service_role` key bypasses RLS entirely — until policies exist, any client-side access is denied outright, and a leaked secret key would expose every table. Blocked on the admin/member permissions being defined (REQ-003). | Security | Medium | High | High | Define the admin/member permission matrix per entity, then write RLS policies in a new timestamped migration. Keep `service_role` backend-only (`.env` is gitignored, never sent to the frontend). **Update 11/27:** matrix decided — see DEC-002/DEC-002b in `meeting-notes/DECISIONS.md`; members are customer organizations with own-organization-only record visibility. RLS policy design can proceed (ticket B1). | Alex (permissions) / Nico (policies) | Week 3 | Open (decision made, policies pending) |
-| R-002 | API endpoints (e.g. `GET /api/inventory`) have no server-side authentication, and Flask runs with wide-open CORS (`CORS(app)`) — any origin can call any endpoint today. Harmless while only auth endpoints exist, but becomes a data-exposure risk the moment real records are served. | Security | High | High | High | Validate Supabase JWTs on protected routes (the reserved `SUPABASE_JWKS_URL` is for exactly this) and restrict CORS to the frontend origin. **Update 12/01/26:** auth is now local (`login_required` resolves session tokens against the `sessions` table — no Supabase JWTs); same protection, simpler mechanism. Remaining: role-based 403 checks (D1). | Tony / Nico | Week 3 | Mitigated in code (retest pending) |
+| R-001 | All 8 tables have row-level security **enabled with no policies**, and the backend's `service_role` key bypasses RLS entirely — until policies exist, any client-side access is denied outright, and a leaked secret key would expose every table. Blocked on the admin/member permissions being defined (REQ-003). | Security | Medium | High | High | Define the admin/member permission matrix per entity, then write RLS policies in a new timestamped migration. Keep `service_role` backend-only (`.env` is gitignored, never sent to the frontend). **Update 11/27:** matrix decided — see DEC-002/DEC-002b in `meeting-notes/DECISIONS.md`; members are customer organizations with own-organization-only record visibility. **Closed 12/01/26 (B1):** access control is enforced in the API layer instead of RLS (DEC-005 — the backend is the only DB client; the DEC-002 revision records this supersession): per-request profile checks, `require_role`, org-scoped queries, plus an `organizations` tenancy layer. RLS itself stays dropped by design. | Alex (permissions) / Nico (policies) | Week 3 | Closed (B1, 12/01/26) |
+| R-002 | API endpoints (e.g. `GET /api/inventory`) have no server-side authentication, and Flask runs with wide-open CORS (`CORS(app)`) — any origin can call any endpoint today. Harmless while only auth endpoints exist, but becomes a data-exposure risk the moment real records are served. | Security | High | High | High | Validate Supabase JWTs on protected routes (the reserved `SUPABASE_JWKS_URL` is for exactly this) and restrict CORS to the frontend origin. **Update 12/01/26:** auth is now local (`login_required` resolves session tokens against the `sessions` table — no Supabase JWTs); same protection, simpler mechanism. **Closed 12/01/26 (B1):** the remaining role-based 403 checks are implemented (`require_role` + per-request profile loads) and verified end-to-end (member → admin op = 403, deactivation bars the next request). New data endpoints must stack `login_required` + `require_role` per the matrix. | Tony / Nico | Week 3 | Closed (B1, 12/01/26) |
 | R-003 | Sessions are stored in `localStorage` with **no refresh flow** — once `expires_at` passes, users hit a dead session, and a token in `localStorage` is readable by any injected script (XSS). | Technical | High | Medium | Medium | Implement the refresh-token flow (TODO in `frontend/src/lib/auth.js`) before login/signup are called done; revisit httpOnly cookies as a hardening step before launch. | Aaron | Week 3 | Open (documented in code) |
 | R-004 | Requirements call for administrator-issued invitations (REQ-001, UC-01), but the shipped flow is open self-service signup — requirements and implementation have diverged. | Requirements / Scope | High | Medium | Medium | Either build the invitation flow before auth is declared complete, or get stakeholder sign-off to re-scope REQ-001 as self-service signup for this deliverable. **Update 11/27:** decided — build the invitation flow (option A); open signup is removed. See DEC-003 in `meeting-notes/DECISIONS.md`. | Alex / Aaron | Week 3 | Closed (DEC-003, 2026-11-27) |
-| R-005 | `GET /api/inventory` queries a table named `Inventory`, but the schema defines `inventory_items` — the endpoint returns 500 whenever it is exercised against the real database. | Quality | High (when used) | Low | Low | Rename the query to `inventory_items` when wiring the Inventory page; add an integration test so the mismatch cannot return. | Tony | Week 3 | Open (known) |
-| R-001 | All 8 tables have row-level security **enabled with no policies**, and the backend's `service_role` key bypasses RLS entirely — until policies exist, any client-side access is denied outright, and a leaked secret key would expose every table. Blocked on the admin/member permissions being defined (REQ-003). | Security | Medium | High | High | Define the admin/member permission matrix per entity, then write RLS policies in a new timestamped migration. Keep `service_role` backend-only (`.env` is gitignored, never sent to the frontend). | Alex (permissions) / Nico (policies) | Week 3 | Open |
-| R-002 | API endpoints (e.g. `GET /api/inventory`) have no server-side authentication, and Flask runs with wide-open CORS (`CORS(app)`) — any origin can call any endpoint today. Harmless while only auth endpoints exist, but becomes a data-exposure risk the moment real records are served. | Security | High | High | High | Validate Supabase JWTs on protected routes and restrict CORS to the frontend origin. **Code merged 11/22/26 (commit `61f872e`, PR #22):** `login_required` verifies the bearer token via `auth.get_user` (401 on missing/invalid/expired) and CORS is restricted to the `CORS_ORIGINS` allowlist. Remaining: live retest of the curl matrix; role-based 403 checks follow the permission matrix (D1). | Tony / Nico | Week 3 | Mitigated in code (retest pending) |
-| R-003 | Sessions are stored in `localStorage` with **no refresh flow** — once `expires_at` passes, users hit a dead session, and a token in `localStorage` is readable by any injected script (XSS). | Technical | High | Medium | Medium | Implement the refresh-token flow (TODO in `frontend/src/lib/auth.js`) before login/signup are called done; revisit httpOnly cookies as a hardening step before launch. | Aaron | Week 3 | Open (documented in code) |
-| R-004 | Requirements call for administrator-issued invitations (REQ-001, UC-01), but the shipped flow is open self-service signup — requirements and implementation have diverged. | Requirements / Scope | High | Medium | Medium | Either build the invitation flow before auth is declared complete, or get stakeholder sign-off to re-scope REQ-001 as self-service signup for this deliverable. | Alex / Aaron | Week 3 | Open |
-| R-005 | `GET /api/inventory` queries a table named `Inventory`, but the schema defines `inventory_items` — the endpoint returns 500 whenever it is exercised against the real database. | Quality | High (when used) | Low | Low | Rename the query to `inventory_items`; guard the mismatch with tests. **Done 11/22/26 (commit `61f872e`, PR #22):** query renamed and unit tests assert the table name. Live retest (IT-005) against the test database pending. | Tony | Week 3 | Resolved in code (retest pending) |
+| R-005 | `GET /api/inventory` queries a table named `Inventory`, but the schema defines `inventory_items` — the endpoint returns 500 whenever it is exercised against the real database. | Quality | High (when used) | Low | Low | Rename the query to `inventory_items`; guard the mismatch with tests. **Done 11/22/26 (commit `61f872e`, PR #22):** query renamed and unit tests assert the table name. **Closed 12/01/26:** live read verified against the real database during the B1 end-to-end checks (200 as both admin and member). | Tony | Week 3 | Closed |
 | R-006 | Alex's shipment-tracking branch diverged before the route restructure and shadcn adoption (own navbar, own CSS, old routes) — merging it as-is would create a second navigation and conflict with `AppLayout`/`NAV_ITEMS`. | Technical / Integration | Medium | Medium | Medium | Rebase `Alex---Shipment-Tracking-page` onto current `main`; port the sketch's content into `AppLayout` + shadcn components instead of carrying parallel styles. | Alex / Aaron | Week 3 (before merge) | Open |
 | R-007 | The unit test plan (UT-001–UT-041) far exceeds implemented coverage: UT-012–UT-032 target endpoints that do not exist yet (logout, auth guards, roles, invitations, customers, orders). Defects could slip through those areas. | Quality | Medium | Medium | Medium | Track implemented vs. planned explicitly (done in §8.b); pair every new endpoint with its planned test rows in the same PR. | Patricia | Week 5 | In progress (plan tracked) |
 | R-008 | Local and hosted Supabase configurations drifted: `config.toml` disables email confirmations locally, but the hosted project has them on — this already caused the "confirm email" bug during signup testing. | Configuration | Low | Medium | Low | **Closed 12/01/26:** Supabase removed entirely (DEC-005) — self-managed auth has no hosted/local configuration to drift. | Nico | Done | Closed (migration) |
@@ -709,7 +747,7 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 
 ### Areas Needing Further Analysis
 
-- ~~Admin vs. member permission matrix per table/operation — this blocks R-001 (RLS policies) and REQ-003; needs a decision before Week 3.~~ **Resolved 11/27** — see DEC-002/DEC-002b in `meeting-notes/DECISIONS.md` (members are customer organizations; strict own-organization visibility). Remaining analysis: owning-organization schema migration design (ticket B1).
+- ~~Admin vs. member permission matrix per table/operation — this blocks R-001 (RLS policies) and REQ-003; needs a decision before Week 3.~~ **Resolved 11/27** — see DEC-002/DEC-002b in `meeting-notes/DECISIONS.md` (members are customer organizations; strict own-organization visibility). ~~Remaining analysis: owning-organization schema migration design (ticket B1).~~ **Done 12/01/26 (B1):** org-based revision of DEC-002 decided and implemented — `organizations` table, `org_id` columns, API-layer enforcement (see the B1 revision subsection in DECISIONS.md).
 - ~~Idle-timeout configuration ownership and reset semantics (GEN-008) — who may configure the interval, what input resets it, how sessions behave across tabs.~~ **Resolved 11/27** — see DEC-004 in `meeting-notes/DECISIONS.md`: **5-minute default**, configurable by the administrator through an easy admin-facing control; any authenticated API request resets the timer; one shared timer across tabs; expiry returns 401 and redirects to `/login`.
 - Session storage strategy: keep `localStorage` (simple, XSS-exposed) vs. move to httpOnly cookies (more infrastructure) before launch. *(Update 12/01/26: expiry + idle sign-out now enforced on both sides; refresh intentionally deferred — this item remains open only for the httpOnly-cookie hardening option.)*
 - ~~Token refresh design: silent client-side refresh vs. proxying refreshes through the Flask backend.~~ **Resolved 12/01/26 (A2):** no refresh endpoint — expired sessions sign the user out gracefully (ticket-approved option).
@@ -852,19 +890,20 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 | 10/29 | Aaron | 1.7 | Added and ran pytest coverage for the signup and login endpoints (32 tests passing) | 1 | `backend/tests/` — signup/login test cases |
 | 10/29 | Nico | 1.2 | Designed the UML Component Architecture diagram illustrating the application's major components, interfaces, and relationships | 1 | UML Component Architecture diagram |
 | 12/01 | Aaron | 1.3 / 1.4 | Migrated the backend off Supabase onto locally-hosted Postgres (self-managed bcrypt auth, session tokens, psycopg data layer, Docker Compose db service, schema port, test-suite rewrite, PRs #24/#25) and implemented the A2 session lifecycle (idle timeout, server-side logout, cross-tab sync, countdown badge); updated README, CLAUDE.md, DECISIONS.md, and this notebook | 3 | GitHub commits `1d7dde1`, `fc4d421`, `4abe807`, `3199cc2` — PRs #24, #25 |
-| **Total** | | | | **34** | |
+| 12/01 | Aaron | 1.4 | Implemented ticket B1 — role-based access control: org-based DEC-002 revision (organizations/invitations tables, org_id tenancy), per-request profile checks in `login_required` with deny-by-default 403s, `require_role` decorator, invitation flow replacing signup (410, hashed single-use tokens, accept endpoint, dev seed), frontend role-aware UI (`/accept-invite`, admin Invitations page, hidden nav), and the RBAC/invitation pytest coverage (71 passing); verified end-to-end in Docker; updated CLAUDE.md, DECISIONS.md, README, and this notebook | 3 | GitHub — PR (B1: feature/b1-rbac-orgs) |
+| **Total** | | | | **37** | |
 
 ## Hours by Team Member
 
 | Team member | Current period | Cumulative hours |
 |---|---:|---:|
-| Aaron Cayanan | 10 | 14 |
+| Aaron Cayanan | 13 | 17 |
 | Marcos Munez | 7 | 8 |
 | Patricia Alfonso | 4 | 7 |
 | Matthew Guiao | 0 | 1 |
 | Alex Ivaniuk | 3 | 4 |
 | Nicolas Reyasbautista | 1 | 4 |
-| **Total** | **23** | **34** |
+| **Total** | **26** | **37** |
 
 
 ---
