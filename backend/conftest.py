@@ -1,1 +1,104 @@
-# Ensures the backend package root is on sys.path so tests can `import app`.
+"""Shared test fixtures: offline fakes for the Postgres seam.
+
+Puts the backend root on sys.path so tests can `import app` without the
+package being installed. The fake_db fixture replaces db.query and
+db.transaction with a tiny SQL-keyword router — the suite never touches a
+real database or the network.
+"""
+
+import os
+import sys
+from contextlib import contextmanager
+
+import psycopg
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import app as app_module  # noqa: E402
+import db as db_module  # noqa: E402
+
+
+@pytest.fixture()
+def client():
+    app_module.app.config["TESTING"] = True
+    with app_module.app.test_client() as test_client:
+        yield test_client
+
+
+@pytest.fixture(autouse=True)
+def fresh_session_state():
+    """Each test starts with empty in-memory session state."""
+    app_module.last_activity.clear()
+    app_module.revoked_tokens.clear()
+    yield
+    app_module.last_activity.clear()
+    app_module.revoked_tokens.clear()
+
+
+@pytest.fixture()
+def fake_db(monkeypatch):
+    """Offline fake for the db seam, keyed on the SQL's target table."""
+    state = {
+        "query_calls": [],
+        "user_rows": [],  # rows returned for `from users` selects
+        "inventory_rows": [],  # rows returned for `from inventory_items`
+        "raise_on_query": None,  # exception to raise from query()
+        "new_user": {"id": "new-1", "email": "jane@example.com"},
+        "transaction_executes": [],
+        "unique_violation_on_insert_users": False,
+        "transaction_raise": None,
+    }
+
+    def fake_query(sql, params=()):
+        state["query_calls"].append((sql, params))
+        if state["raise_on_query"] is not None:
+            raise state["raise_on_query"]
+        lowered = sql.lower()
+        if "from users" in lowered:
+            return state["user_rows"]
+        if "from inventory_items" in lowered:
+            return state["inventory_rows"]
+        return []
+
+    class FakeCursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def execute(self, sql, params=()):
+            state["transaction_executes"].append((sql, params))
+            if (
+                "insert into users" in sql.lower()
+                and state["unique_violation_on_insert_users"]
+            ):
+                raise psycopg.errors.UniqueViolation("duplicate key value")
+
+        def fetchone(self):
+            return dict(state["new_user"])
+
+    @contextmanager
+    def fake_transaction():
+        if state["transaction_raise"] is not None:
+            raise state["transaction_raise"]
+        yield FakeCursor()
+
+    monkeypatch.setattr(db_module, "query", fake_query)
+    monkeypatch.setattr(db_module, "transaction", fake_transaction)
+    return state
+
+
+@pytest.fixture()
+def fixed_session(monkeypatch):
+    """Deterministic session payload from auth_store.create_session."""
+    payload = {
+        "access_token": "access-token-123",
+        "expires_at": 1767225600,
+        "token_type": "bearer",
+    }
+    monkeypatch.setattr(
+        app_module.auth_store, "create_session", lambda user_id: dict(payload)
+    )
+    return payload

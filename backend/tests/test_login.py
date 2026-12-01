@@ -1,39 +1,21 @@
 """Tests for the /api/login endpoint and its email/password input validation."""
 
-from types import SimpleNamespace
-
 import pytest
-from supabase import AuthApiError
+import psycopg
 
 import app as app_module
-
-# Session payload returned by successful sign-ins; mirrors the supabase-py
-# attributes the /api/login handler reads.
-fake_session = SimpleNamespace(
-    access_token="access-token-123",
-    refresh_token="refresh-token-456",
-    expires_at=1767225600,
-    token_type="bearer",
-)
+import auth_store
 
 
-@pytest.fixture()
-def client():
-    app_module.app.config["TESTING"] = True
-    with app_module.app.test_client() as test_client:
-        yield test_client
+def make_user(email="user@example.com", password="hunter2", id="abc-123"):
+    return {
+        "id": id,
+        "email": email,
+        "password_hash": auth_store.hash_password(password),
+    }
 
 
-@pytest.fixture()
-def mock_supabase(monkeypatch):
-    """Replace the Supabase client with a mock and return its auth interface."""
-    auth = SimpleNamespace(sign_in_with_password=lambda credentials: None)
-    client = SimpleNamespace(auth=auth)
-    monkeypatch.setattr(app_module, "get_supabase_client", lambda: client)
-    return auth
-
-
-# --- Validation of mock email/password input ---------------------------------
+# --- Validation of email/password input ---------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -85,17 +67,8 @@ def test_login_rejects_non_object_json(client, payload):
     assert response.get_json()["error"] == "Email and password are required"
 
 
-def test_login_strips_whitespace_from_email(client, mock_supabase):
-    received = {}
-
-    def fake_sign_in(credentials):
-        received.update(credentials)
-        return SimpleNamespace(
-            user=SimpleNamespace(id="u-1", email=credentials["email"]),
-            session=fake_session,
-        )
-
-    mock_supabase.sign_in_with_password = fake_sign_in
+def test_login_strips_whitespace_from_email(client, fake_db, fixed_session):
+    fake_db["user_rows"] = [make_user()]
 
     response = client.post(
         "/api/login",
@@ -103,7 +76,7 @@ def test_login_strips_whitespace_from_email(client, mock_supabase):
     )
 
     assert response.status_code == 200
-    assert received["email"] == "user@example.com"
+    assert fake_db["query_calls"][0][1] == ("user@example.com",)
 
 
 # --- /api/login endpoint behavior --------------------------------------------
@@ -116,11 +89,8 @@ def test_health_endpoint_reports_ok(client):
     assert response.get_json() == {"status": "ok"}
 
 
-def test_login_success_returns_user(client, mock_supabase):
-    mock_supabase.sign_in_with_password = lambda credentials: SimpleNamespace(
-        user=SimpleNamespace(id="abc-123", email="user@example.com"),
-        session=fake_session,
-    )
+def test_login_success_returns_user(client, fake_db, fixed_session):
+    fake_db["user_rows"] = [make_user()]
 
     response = client.post(
         "/api/login",
@@ -131,19 +101,12 @@ def test_login_success_returns_user(client, mock_supabase):
     assert response.status_code == 200
     assert body["message"] == "Login successful"
     assert body["user"] == {"id": "abc-123", "email": "user@example.com"}
-    assert body["session"] == {
-        "access_token": "access-token-123",
-        "refresh_token": "refresh-token-456",
-        "expires_at": 1767225600,
-        "token_type": "bearer",
-    }
+    # The local session payload: opaque token + unix-seconds expiry.
+    assert body["session"] == dict(fixed_session)
 
 
-def test_login_with_wrong_password_returns_401(client, mock_supabase):
-    def raise_auth_error(credentials):
-        raise AuthApiError("Invalid login credentials", 400, "invalid_credentials")
-
-    mock_supabase.sign_in_with_password = raise_auth_error
+def test_login_with_wrong_password_returns_401(client, fake_db):
+    fake_db["user_rows"] = [make_user()]
 
     response = client.post(
         "/api/login",
@@ -154,35 +117,20 @@ def test_login_with_wrong_password_returns_401(client, mock_supabase):
     assert response.get_json()["error"] == "Invalid email or password"
 
 
-def test_login_unconfirmed_email_returns_403(client, mock_supabase):
-    def raise_unconfirmed(credentials):
-        raise AuthApiError("Email not confirmed", 400, "email_not_confirmed")
-
-    mock_supabase.sign_in_with_password = raise_unconfirmed
+def test_login_with_unknown_email_returns_401(client, fake_db):
+    fake_db["user_rows"] = []
 
     response = client.post(
         "/api/login",
-        json={"email": "user@example.com", "password": "hunter2"},
-    )
-
-    assert response.status_code == 403
-    assert response.get_json()["error"] == "Confirm your email before signing in"
-
-
-def test_login_returns_401_when_no_user_in_response(client, mock_supabase):
-    mock_supabase.sign_in_with_password = lambda credentials: SimpleNamespace(user=None)
-
-    response = client.post(
-        "/api/login",
-        json={"email": "user@example.com", "password": "hunter2"},
+        json={"email": "nobody@example.com", "password": "hunter2"},
     )
 
     assert response.status_code == 401
     assert response.get_json()["error"] == "Invalid email or password"
 
 
-def test_login_returns_503_when_supabase_not_configured(client, monkeypatch):
-    monkeypatch.setattr(app_module, "get_supabase_client", lambda: None)
+def test_login_returns_503_when_database_unreachable(client, fake_db):
+    fake_db["raise_on_query"] = psycopg.OperationalError("connection refused")
 
     response = client.post(
         "/api/login",
@@ -190,14 +138,11 @@ def test_login_returns_503_when_supabase_not_configured(client, monkeypatch):
     )
 
     assert response.status_code == 503
-    assert response.get_json()["error"] == "Supabase is not configured"
+    assert response.get_json()["error"] == "Database is unavailable"
 
 
-def test_login_returns_502_on_unexpected_error(client, mock_supabase):
-    def explode(credentials):
-        raise RuntimeError("connection reset")
-
-    mock_supabase.sign_in_with_password = explode
+def test_login_returns_502_on_unexpected_error(client, fake_db):
+    fake_db["raise_on_query"] = RuntimeError("connection reset")
 
     response = client.post(
         "/api/login",
@@ -205,4 +150,4 @@ def test_login_returns_502_on_unexpected_error(client, mock_supabase):
     )
 
     assert response.status_code == 502
-    assert response.get_json()["error"] == "Authentication service is unavailable"
+    assert response.get_json()["error"] == "Unable to process authentication"

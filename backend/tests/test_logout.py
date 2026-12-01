@@ -1,90 +1,74 @@
 """Tests for POST /api/logout and server-side session revocation."""
 
-from types import SimpleNamespace
-
 import pytest
 
 import app as app_module
 
-fake_user = SimpleNamespace(id="u-1", email="user@example.com")
+fake_session = {"user_id": "u-1", "email": "user@example.com", "revoked": False}
 
 
 @pytest.fixture()
-def client():
-    app_module.app.config["TESTING"] = True
-    with app_module.app.test_client() as test_client:
-        yield test_client
-
-
-@pytest.fixture()
-def sign_out_calls(monkeypatch):
-    """Mock Supabase client recording sign_out/get_user calls."""
-    calls = {"sign_out": [], "get_user": []}
-
-    def get_user(token):
-        calls["get_user"].append(token)
-        return SimpleNamespace(user=fake_user)
-
-    def sign_out(token):
-        calls["sign_out"].append(token)
-
-    auth = SimpleNamespace(get_user=get_user, sign_out=sign_out)
-    client_mock = SimpleNamespace(
-        auth=auth,
-        table=lambda name: SimpleNamespace(
-            select=lambda cols: SimpleNamespace(
-                execute=lambda: SimpleNamespace(data=[])
-            )
-        ),
+def resolvable_token(monkeypatch):
+    """Session lookup succeeds for any token."""
+    monkeypatch.setattr(
+        app_module.auth_store,
+        "resolve_token",
+        lambda token: dict(fake_session),
     )
-    monkeypatch.setattr(app_module, "get_supabase_client", lambda: client_mock)
+
+
+@pytest.fixture()
+def revocations(monkeypatch):
+    """Record auth_store.revoke_token calls."""
+    calls = []
+    monkeypatch.setattr(
+        app_module.auth_store, "revoke_token", lambda token: calls.append(token)
+    )
     return calls
 
 
-@pytest.fixture(autouse=True)
-def fresh_session_state():
-    """Each test starts with empty in-memory session state."""
-    app_module.last_activity.clear()
-    app_module.revoked_tokens.clear()
-    yield
-    app_module.last_activity.clear()
-    app_module.revoked_tokens.clear()
+@pytest.fixture()
+def unresolvable(monkeypatch):
+    """Session lookup finds nothing (e.g. token already gone)."""
+    monkeypatch.setattr(app_module.auth_store, "resolve_token", lambda token: None)
 
 
 # --- /api/logout requires authentication --------------------------------------
 
 
-def test_logout_requires_bearer(client, sign_out_calls):
+def test_logout_requires_bearer(client):
     response = client.post("/api/logout")
 
     assert response.status_code == 401
     assert response.get_json()["error"] == "Authentication required"
 
 
-def test_logout_rejects_malformed_header(client, sign_out_calls):
+def test_logout_rejects_malformed_header(client, revocations):
     response = client.post(
         "/api/logout", headers={"Authorization": "token-without-scheme"}
     )
 
     assert response.status_code == 401
+    assert revocations == []
 
 
 # --- Logout revokes the session server-side -----------------------------------
 
 
-def test_logout_calls_supabase_sign_out_and_returns_204(
-    client, sign_out_calls
-):
+def test_logout_revokes_session_and_returns_204(client, resolvable_token, revocations):
     response = client.post(
         "/api/logout", headers={"Authorization": "Bearer good-token"}
     )
 
     assert response.status_code == 204
-    assert sign_out_calls["sign_out"] == ["good-token"]
+    assert revocations == ["good-token"]
 
 
-def test_protected_endpoint_fails_after_logout(client, sign_out_calls):
+def test_protected_endpoint_fails_after_logout(
+    client, fake_db, resolvable_token, revocations
+):
     headers = {"Authorization": "Bearer good-token"}
+    fake_db["inventory_rows"] = []
     assert client.get("/api/inventory", headers=headers).status_code == 200
 
     logout = client.post("/api/logout", headers=headers)
@@ -95,8 +79,22 @@ def test_protected_endpoint_fails_after_logout(client, sign_out_calls):
     assert after.get_json()["error"] == "Session expired"
 
 
-def test_logout_still_204_when_supabase_unconfigured(client, monkeypatch):
-    monkeypatch.setattr(app_module, "get_supabase_client", lambda: None)
+def test_logout_is_idempotent_even_for_unknown_tokens(client, unresolvable):
+    response = client.post(
+        "/api/logout", headers={"Authorization": "Bearer stale-token"}
+    )
+
+    assert response.status_code == 204
+    assert "stale-token" in app_module.revoked_tokens
+
+
+def test_logout_still_204_when_revocation_errors(
+    client, resolvable_token, monkeypatch
+):
+    def explode(token):
+        raise RuntimeError("connection reset")
+
+    monkeypatch.setattr(app_module.auth_store, "revoke_token", explode)
 
     response = client.post(
         "/api/logout", headers={"Authorization": "Bearer good-token"}
@@ -106,29 +104,9 @@ def test_logout_still_204_when_supabase_unconfigured(client, monkeypatch):
     assert "good-token" in app_module.revoked_tokens
 
 
-def test_logout_still_204_when_supabase_errors(client, monkeypatch):
-    from supabase import AuthApiError
-
-    def get_user(token):
-        raise AuthApiError("boom", 500, "internal")
-
-    def sign_out(token):
-        raise AuthApiError("boom", 500, "internal")
-
-    client_mock = SimpleNamespace(
-        auth=SimpleNamespace(get_user=get_user, sign_out=sign_out)
-    )
-    monkeypatch.setattr(app_module, "get_supabase_client", lambda: client_mock)
-
-    response = client.post(
-        "/api/logout", headers={"Authorization": "Bearer good-token"}
-    )
-
-    assert response.status_code == 204
-    assert "good-token" in app_module.revoked_tokens
-
-
-def test_logout_clears_idle_activity_entry(client, sign_out_calls):
+def test_logout_clears_idle_activity_entry(
+    client, resolvable_token, revocations
+):
     app_module.last_activity["u-1"] = app_module.now()
 
     client.post("/api/logout", headers={"Authorization": "Bearer good-token"})

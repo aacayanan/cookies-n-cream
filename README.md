@@ -9,7 +9,7 @@ ICE TRACK is a web application for managing customers, orders, inventory, shipme
 - React Router
 - Python 3.11
 - Flask
-- PostgreSQL through Supabase
+- PostgreSQL (locally hosted, via Docker Compose)
 - Docker Compose
 
 ## Project Structure
@@ -92,10 +92,13 @@ http://127.0.0.1:5000
 
 ## API Endpoints
 
-| Method | Endpoint | Purpose | Supabase required? |
+| Method | Endpoint | Purpose | Database required? |
 |---|---|---|---|
 | GET | `/api/health` | Confirms the backend is running | No |
-| GET | `/api/inventory` | Retrieves inventory records | Yes |
+| POST | `/api/login` | Signs in with email/password | Yes |
+| POST | `/api/signup` | Creates an account (open signup for now) | Yes |
+| POST | `/api/logout` | Revokes the caller's session server-side | Yes |
+| GET | `/api/inventory` | Retrieves inventory records (Bearer token required) | Yes |
 
 Test the health endpoint:
 
@@ -113,29 +116,37 @@ Expected response:
 
 The root address `/` currently has no route. Receiving `404 Not Found` at `http://127.0.0.1:5000/` is expected.
 
-## Supabase Configuration
+## Database Configuration
 
-Database routes require the team’s Supabase credentials.
+The app uses a locally-hosted PostgreSQL database. Start it with Docker
+Compose (the schema in `backend/db/init/01_schema.sql` is applied
+automatically on first start):
 
-Create `backend/.env`:
-
-```env
-SUPABASE_URL=your-project-url
-SUPABASE_KEY=your-project-key
+```bash
+docker compose up -d db
 ```
 
-Important:
+Create `backend/.env` (see `backend/.env.example`):
 
-- Request the values from the teammate managing Supabase.
+```env
+DATABASE_URL=postgresql://ice_track:ice_track_dev@localhost:5432/ice_track
+```
+
+Notes:
+
 - Never commit `.env`.
-- Never post the credentials in GitHub, Slack, screenshots, or messages.
-- The current inventory route expects a Supabase table named `Inventory`.
+- The compose defaults are dev-only credentials for a local database —
+  they are not secrets.
+- If port 5432 is already taken (e.g. a Homebrew Postgres), change the
+  published port in `docker-compose.yml` and update `DATABASE_URL` to match.
+- Manual fallback without Docker: run the schema against any Postgres with
+  `psql "$DATABASE_URL" -f backend/db/init/01_schema.sql`.
 
-Without valid credentials, `/api/inventory` returns:
+When the database is unreachable, the API returns:
 
 ```json
 {
-  "error": "Supabase is not configured"
+  "error": "Database is unavailable"
 }
 ```
 
@@ -257,7 +268,8 @@ python -m pip install -r requirements.txt
 
 ### `/api/inventory` returns `503`
 
-The backend is running, but Supabase is not configured. Check `backend/.env`.
+The backend is running, but the database is unreachable. Start it with
+`docker compose up -d db` and check `DATABASE_URL` in `backend/.env`.
 
 ### The frontend dependencies changed unexpectedly
 

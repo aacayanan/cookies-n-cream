@@ -125,6 +125,37 @@ setting no longer affects onboarding).
 
 ---
 
+## DEC-005 — Supabase → locally-hosted Postgres migration
+
+**Status:** Approved · **Date:** 2026-12-01 · **Approver:** aacayanan (with Claude Code planning session)
+
+**Decision:**
+
+- The cloud Supabase project is paused and inaccessible; the team migrates off
+  Supabase entirely onto **locally-hosted Postgres** (class project, runs
+  locally only — no deployment intended).
+- **Self-managed auth:** own `users` table with **bcrypt** password hashes;
+  backend issues **opaque session tokens** stored in a `sessions` table
+  (verified locally in `login_required` — no external auth service). Session
+  revocation via logout is durable across backend restarts.
+- **Data layer:** psycopg 3 with explicit SQL via the `backend/db/connection.py`
+  seam (`query`/`transaction`); no ORM, no pool.
+- **Schema** lives in `backend/db/init/01_schema.sql` (auto-applied by the
+  Docker Compose `db` service); `profiles.id` now references `public.users`;
+  the `on_auth_user_created` trigger is replaced by an in-transaction profile
+  insert; RLS dropped (backend is the only client, connects as owner).
+- **API contract preserved** — frontend unchanged: login/signup still return
+  `{user, session: {access_token, expires_at, token_type}}`; `refresh_token`
+  dropped (nothing on the frontend read it); `email_not_confirmed`/403 removed
+  (no email confirmation locally).
+- **Signup stays open for now.** DEC-003 (invitation flow replaces open
+  signup) retires `POST /api/signup` in its own later ticket — now trivial
+  with a local DB (invitations table + admin seed).
+
+**Affected requirements:** REQ-002 (session handling), GEN-004 (token validation), GEN-007/008, DEC-003 sequencing.
+
+---
+
 ## Cross-references
 
 | Decision | Blocks | Resolves |

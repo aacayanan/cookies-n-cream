@@ -1,4 +1,4 @@
-// Shared API fetch helper: attaches the Supabase access token to requests and
+// Shared API fetch helper: attaches the backend session access token to requests and
 // handles 401 by signing out locally and redirecting to /login with a
 // session-expired flag. Pages should use this instead of raw fetch so auth
 // state stays in sync with the backend.

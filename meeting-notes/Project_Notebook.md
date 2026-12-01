@@ -97,9 +97,9 @@
 
 #### Database Application
 
-- **Database:** PostgreSQL, hosted through Supabase
-- **Version:** Managed by Supabase. PostgreSQL version will be recorded from the project dashboard.
-- **Hosting/deployment model: ** Supabase cloud hosting for the database. The frontend and Flask backend will run locally during development, with production deployment determined later.
+- **Database:** PostgreSQL, locally hosted through Docker Compose (update 12/01/26 — migrated off Supabase; see DEC-005 in `meeting-notes/DECISIONS.md`)
+- **Version:** PostgreSQL 17 (`postgres:17-alpine` image in `docker-compose.yml`)
+- **Hosting/deployment model: ** Everything runs locally: the database is a Docker Compose `db` service (schema auto-applies from `backend/db/init/01_schema.sql`), and the frontend and Flask backend run locally. The class deliverable is local-only; no deployment is planned.
 
 #### Rationale for Selection
 
@@ -107,7 +107,7 @@ The team selected React with Vite because it supports efficient development of a
 
 Flask was selected for the backend because it is lightweight, Python-based, and suitable for building the API that connects the React frontend to the database. Python is also accessible to the team and supports rapid development.
 
-PostgresSQL was selected because ICE TRACK requires a structured relational database for users, roles, customers, orders, inventory, shipments, and trouble tickets. Supabase provides managed PostgreSQL hosting, authentication-related services, a web dashboard, and easier collaboration without requiring the team to maintain a database server manually. This technology stack also supports local development through Conda and version control through GitHub.
+PostgresSQL was selected because ICE TRACK requires a structured relational database for users, roles, customers, orders, inventory, shipments, and trouble tickets. Supabase initially provided managed hosting and authentication services; on 12/01/26 the team migrated to a **locally-hosted Postgres** (DEC-005) after the cloud project became inaccessible (paused, no account permissions). Authentication moved in-house: a `users` table with bcrypt password hashes and backend-issued opaque session tokens in a `sessions` table, verified locally by the backend. The REST API contract to the frontend was preserved, so no frontend changes were required. This stack also supports local development through Conda/venv and version control through GitHub.
 
 
 ### 3.c. ICSM Common Case
@@ -223,6 +223,8 @@ The initial delivery will focus on the basic user flow, dashboard, authenticatio
 
 **Implementation status (10/29/26):** The first increment is running: public routes (`/` landing page, `/login`, `/signup`, `/onboarding`) plus a protected app shell (`/dashboard`, `/customers`, `/orders`, `/inventory`, `/shipments`, `/trouble-tickets`, `/account`). Account creation currently uses self-service signup at `/signup` — users are created pre-confirmed through the backend's admin API — while administrator-issued invitations (UC-01) remain planned. Shipment tracking has a first-draft page on branch `Alex---Shipment-Tracking-page` (commit `1744678`).
 
+**Update (12/01/26):** The backend migrated off Supabase onto locally-hosted Postgres (DEC-005): self-managed auth (`users` table + bcrypt), opaque session tokens in a `sessions` table, and psycopg 3 data access. The session lifecycle (A2, GEN-007/008) is implemented: a 5-minute idle timeout (DEC-004, `SESSION_IDLE_TIMEOUT` env), expiry-aware client guard, server-side logout (`POST /api/logout`, durable revocation), cross-tab timer sync, and a top-right auto-sign-out countdown badge. Open signup remains temporarily; DEC-003 (invitation flow) retires it in a later ticket.
+
 **Update (11/22/26):** Data endpoints are now enforced server-side: a `login_required` decorator on the backend verifies the `Authorization: Bearer` token against Supabase Auth and rejects unauthenticated, invalid, or expired requests with 401 (`/api/health`, `/api/login`, and `/api/signup` remain public). The `/api/inventory` table-name mismatch was fixed (`inventory_items`), and CORS is restricted to a configurable origin allowlist (`CORS_ORIGINS`). This closes the API-side halves of risks R-002 and R-005.
 
 
@@ -295,7 +297,7 @@ Discuss the following:
 	- The team needs to define detailed role permissions, exact dashboard metrics, required data fields, shipment status values, etc.
 
 **Analysis:**
-The requirements are organized around the main ICE TRACK workflow and can be allocated to React frontend components, Flask backend services, Supabase database structures, and user processes. The requirements will be refined as the team completes the screen designs, database schema, test plan, and sprint implementation.
+The requirements are organized around the main ICE TRACK workflow and can be allocated to React frontend components, Flask backend services, PostgreSQL database structures (locally hosted since 12/01/26 — DEC-005), and user processes. The requirements will be refined as the team completes the screen designs, database schema, test plan, and sprint implementation.
 
 #### Quantitative Requirements Summary
 
@@ -320,16 +322,16 @@ The requirements are organized around the main ICE TRACK workflow and can be all
 [UML Component Architecture.pdf](https://github.com/user-attachments/files/34155055/UML.Component.Architecture.pdf)
 
 
-**Selected architecture style:** Layered three-service architecture — React SPA (presentation) → Flask REST API (application) → Supabase (data & authentication).
+**Selected architecture style:** Layered three-service architecture — React SPA (presentation) → Flask REST API (application) → local Postgres (data) with self-managed auth in the API layer. *(Updated 12/01/26 from "Supabase (data & authentication)" — see DEC-005.)*
 
-**Rationale:** The team separates concerns cleanly: the browser never talks to the database directly, so all data access and business rules live in one Python codebase that can be validated and tested, and Supabase's managed Postgres/GoTrue removes the need to run a database server ourselves. Each layer can be developed and swapped independently (the frontend is mocked against the API in tests; the Supabase client is mocked in pytest), which suits a team distributing work across members.
+**Rationale:** The team separates concerns cleanly: the browser never talks to the database directly, so all data access and business rules live in one Python codebase that can be validated and tested. Since 12/01/26 the database is a local Docker Compose service and authentication is implemented in the backend itself (bcrypt + opaque session tokens), removing the external Supabase dependency entirely. Each layer can be developed and swapped independently (the frontend is mocked against the API in tests; the DB seam `backend/db/connection.py` is monkeypatched in pytest), which suits a team distributing work across members.
 
 | Project-specific component | Purpose and scope | Responsibilities | Connected components | Connector/interface |
 |---|---|---|---|---|
 | React SPA (`frontend/`) | All user-facing pages: landing, login, signup, dashboard, customers, orders, inventory, shipments, trouble tickets, account | Routing (react-router), form input and validation, session storage in localStorage, rendering | Flask REST API | JSON over HTTP (`fetch`, CORS; `VITE_API_URL`, default `http://127.0.0.1:5000`) |
-| Flask REST API (`backend/app.py`) | Single backend service in front of Supabase | `/api/health`, `/api/login`, `/api/signup`, `/api/inventory`; request validation, honest error mapping, session serialization | React SPA (client), Supabase (server) | JSON over HTTP from the frontend; `supabase-py` client from the backend |
-| Supabase (Postgres + Auth) | Managed database and authentication | 8 tables with RLS enabled, enums, triggers (`handle_new_user`, `set_updated_at`), user sign-in/sign-up via admin API | Flask REST API | HTTPS to `SUPABASE_URL` with the `service_role` secret key |
-| Supabase CLI (`supabase/`) | Schema-as-code and local dev config | Versioned migrations (`supabase/migrations/`), `config.toml` environment configuration | Supabase project | `supabase db push` / migration files |
+| Flask REST API (`backend/app.py`) | Single backend service owning auth and data access | `/api/health`, `/api/login`, `/api/signup`, `/api/logout`, `/api/inventory`; request validation, honest error mapping, bcrypt password hashing (`backend/auth_store.py`), session issuance/verification/revocation, DEC-004 idle timeout | React SPA (client), local Postgres (server) | JSON over HTTP from the frontend; psycopg 3 via the `backend/db/connection.py` seam |
+| Local Postgres (`db` Docker service) | Relational database, Postgres 17 | 10 tables (`users`, `sessions`, `profiles`, `customers`, `inventory_items`, `orders`, `order_items`, `shipments`, `shipment_events`, `trouble_tickets`), 5 enums, `set_updated_at` triggers, indexes | Flask REST API | `DATABASE_URL` (localhost:5432 host-side, `db:5432` inside Compose) |
+| Schema-as-code (`backend/db/init/01_schema.sql`) | Versioned schema, auto-applied on first container start | Tables, enums, indexes, triggers; manual fallback `psql "$DATABASE_URL" -f ...` | Local Postgres | `docker-entrypoint-initdb.d` mount |
 
 ### 7.b. Database Design
 
@@ -337,17 +339,17 @@ The requirements are organized around the main ICE TRACK workflow and can be all
 
 [database-erd.pdf](https://github.com/user-attachments/files/34155091/database-erd.pdf)
 
-**Source:** `supabase/migrations/20261024000000_initial_schema.sql` (Supabase CLI project with `config.toml`), authored by Marcos Munez — commit `491aada`, 10/25/26. The migration defines **8 tables** and **5 enums** (`user_role`, `order_status`, `shipment_status`, `ticket_priority`, `ticket_status`).
+**Source:** `backend/db/init/01_schema.sql` — ported 12/01/26 from `supabase/migrations/20261024000000_initial_schema.sql` (original authored by Marcos Munez, commit `491aada`, 10/25/26). The schema defines **10 tables** (the original 8 plus `users` and `sessions`) and **5 enums** (`user_role`, `order_status`, `shipment_status`, `ticket_priority`, `ticket_status`), auto-applied by the Compose `db` service on first start.
 
 **Design notes:**
 
-- Credentials live in Supabase's `auth.users`; the application-facing `profiles` table extends it 1:1 and holds the app role (`admin`/`member`) — roles are not stored in Supabase auth.
-- An `on_auth_user_created` trigger runs `handle_new_user()` to create a `profiles` row for every new auth user, reading `full_name` from the signup metadata (falling back to the email prefix).
+- **(Updated 12/01/26)** Credentials live in the team-owned `users` table (bcrypt password hashes, unique email); the application-facing `profiles` table extends it 1:1 and holds the app role (`admin`/`member`). The Supabase-specific `on_auth_user_created` trigger and `handle_new_user()` were removed — the signup endpoint inserts the user and profile rows in one transaction instead.
+- **(New 12/01/26)** `sessions` stores one row per backend-issued opaque token (`token` text PK, `user_id` FK cascade, `expires_at`, `revoked_at`, `last_seen_at`). Logout marks the row revoked — revocation is durable across backend restarts; `login_required` resolves a Bearer token with one local join (no external auth service).
 - A `set_updated_at` trigger maintains `updated_at` on the seven mutable tables; `shipment_events` is append-only and has no `updated_at`.
 - `order_items.line_total` is a generated column (`quantity * unit_price`); unique constraints enforce one line per item per order and unique SKUs/tracking numbers.
 - Referential rules: deleting an order cascades to its items and shipments; items referenced by orders and inventory referenced by order lines are `restrict`; `created_by`/`assigned_to` are `set null` so history survives user deletion.
 - 14 indexes cover foreign keys and workflow columns (`status`, `category`, `assigned_to`), plus `shipment_events(shipment_id, occurred_at desc)` for shipment timelines.
-- Row-level security is **enabled on all 8 tables with no policies yet** — access is intentionally locked down until the team finalizes admin/member permissions; until then, all reads/writes go through the backend's `service_role` key.
+- Row-level security was **dropped in the migration (12/01/26)**: with Supabase/PostgREST gone, the Flask backend is the only database client and connects as the table owner, so RLS would be inert. Access control is enforced in the API layer (`login_required`, and role checks once D1 lands). The old "RLS enabled, no policies" posture applied only to the Supabase-hosted deployment.
 
 #### Database Dictionary
 
@@ -356,7 +358,7 @@ The requirements are organized around the main ICE TRACK workflow and can be all
 
 | Table | Field / attribute | Data type | Constraints | Primary key? | Foreign key / reference | Indexed? | Definition |
 |---|---|---|---|:---:|---|:---:|---|
-| profiles | id | uuid | NOT NULL, cascade delete | ☑ | auth.users(id) | ☐ | Profile for each Supabase Auth user |
+| profiles | id | uuid | NOT NULL, cascade delete | ☑ | users(id) | ☐ | Profile for each locally-managed user |
 | profiles | full_name | text | NOT NULL | ☐ | | ☐ | Display name, set from signup metadata |
 | profiles | role | user_role | NOT NULL, default `member` | ☐ | | ☐ | Application role: admin or member |
 | profiles | is_active | boolean | NOT NULL, default true | ☐ | | ☐ | Inactive accounts are disabled |
@@ -440,7 +442,7 @@ The requirements are organized around the main ICE TRACK workflow and can be all
 
 | Parent table | Child table | Cardinality | Foreign key | Description |
 |---|---|---|---|---|
-| auth.users | profiles | 1:1 | profiles.id → auth.users(id) | Profile auto-created by `on_auth_user_created` trigger |
+| users | profiles | 1:1 | profiles.id → users(id) on delete cascade | Profile inserted in the same transaction as the user at signup |
 | profiles | customers | 1:N | customers.created_by → profiles(id) | Audit trail of who created each customer |
 | profiles | inventory_items | 1:N | inventory_items.created_by → profiles(id) | Audit trail of who created each item |
 | profiles | orders | 1:N | orders.created_by → profiles(id) | Audit trail of who entered each order |
@@ -487,38 +489,46 @@ The frontend uses **Tailwind CSS v4** with **shadcn/ui** components (on Base UI 
 #### Frontend component structure
 
 - `App.jsx` — route table in two groups: public (`/`, `/login`, `/signup`, `/onboarding`) and a protected layout route rendering `AppLayout` (`/dashboard`, `/customers`, `/orders`, `/inventory`, `/shipments`, `/trouble-tickets`, `/account`); unknown paths redirect to `/`.
-- `AppLayout.jsx` — sidebar shell holding a single `NAV_ITEMS` array (label, path, icon), active-link styling, auth guard (redirects to `/login` when no session), and sign-out. Adding a page = one `NAV_ITEMS` entry + one `<Route>`.
-- `lib/auth.js` — session helpers over `localStorage` under the key `ice-track.session`; stores `{ user, session }` as returned by the API.
+- `AppLayout.jsx` — sidebar shell holding a single `NAV_ITEMS` array (label, path, icon), active-link styling, a session guard (`useSessionGuard`: expiry check on a 15s interval, activity listeners feeding the shared idle timer, `storage`-event sync across tabs), sign-out (calls `POST /api/logout` server-side before clearing locally), and the **`IdleTimeoutBadge`** — a fixed top-right overlay showing the auto-sign-out countdown (reads the shared last-activity key each tick, follows other tabs' activity, warning styling under 60s remaining, `role="timer"`). Adding a page = one `NAV_ITEMS` entry + one `<Route>`.
+- `lib/auth.js` — session helpers over `localStorage` under the key `ice-track.session`; stores `{ user, session }` as returned by the API; expiry-aware `isSessionActive()` (expired sessions are cleared on read) and a shared `ice-track.lastActivity` key implementing the one cross-tab idle timer (DEC-004).
+- `lib/session.js` — pure `isExpired`/`isIdle` helpers (clock-injected, unit-tested with vitest fake timers); `IDLE_TIMEOUT_MS` = 5 minutes (DEC-004).
+- `lib/api.js` — `apiFetch(url, options)`: attaches `Authorization: Bearer <token>`, and on 401 clears the session and redirects to `/login?reason=expired`. New data pages should use it instead of raw `fetch`.
 
 #### API contract (Flask, `backend/app.py`)
+
+*(Updated 12/01/26 for the local-Postgres migration.)*
 
 | Endpoint | Request | Success | Errors |
 |---|---|---|---|
 | `GET /api/health` | — | 200 `{"status":"ok"}` | — |
-| `POST /api/login` | `{email, password}` | 200 `{message, user:{id,email}, session:{access_token, refresh_token, expires_at, token_type}}` | 400 validation · 401 invalid credentials · 403 email not confirmed · 502 auth down · 503 not configured |
-| `POST /api/signup` | `{full_name, email, password}` | 201 `{message, user, session}` (`session` may be `null` if auto sign-in fails — account still created) | 400 validation/weak password · 409 email exists · 502 creation failed/unavailable · 503 not configured |
-| `GET /api/inventory` | `Authorization: Bearer <token>` | 200 `{"data":[...]}` from `inventory_items` | 401 missing/malformed or invalid/expired token · 500 query failed · 503 not configured |
+| `POST /api/login` | `{email, password}` | 200 `{message, user:{id,email}, session:{access_token, expires_at, token_type}}` | 400 validation · 401 invalid credentials · 502 unexpected · 503 database unreachable |
+| `POST /api/signup` | `{full_name, email, password}` | 201 `{message, user, session}` (user + profile inserted in one transaction, session issued immediately) | 400 validation/short password · 409 email exists · 502 unexpected · 503 database unreachable |
+| `POST /api/logout` | `Authorization: Bearer <token>` | 204 (idempotent; session row revoked + in-memory `revoked_tokens` fast path) | 401 missing/malformed Bearer |
+| `GET /api/inventory` | `Authorization: Bearer <token>` | 200 `{"data":[...]}` from `inventory_items` (`unit_price` cast to float8 for JSON) | 401 missing/malformed, unknown/expired/revoked token, or idle timeout · 500 query failed · 503 database unreachable |
 
-Route pattern: validate input → acquire Supabase client → JSON response with explicit status code; auth-specific failures are caught (`AuthApiError` / `AuthWeakPasswordError`) and mapped to friendly messages rather than leaked library errors. Data endpoints are wrapped in a `login_required` decorator that verifies the Supabase bearer token via `auth.get_user` and stores the authenticated user on `flask.g` (role checks will build on it); browser origins are restricted to the comma-separated `CORS_ORIGINS` allowlist (default: the Vite dev server).
+Route pattern: validate input → query via the `db` seam → JSON response with explicit status code; failures map to friendly messages (`UniqueViolation` → 409, `psycopg.OperationalError` → 503 "Database is unavailable"). Data endpoints are wrapped in a `login_required` decorator that resolves the Bearer token against the local `sessions` table (expiry + revocation checked locally — no network call), enforces the DEC-004 idle timeout, and stores the authenticated user on `flask.g` (role checks will build on it); browser origins are restricted to the comma-separated `CORS_ORIGINS` allowlist (default: the Vite dev server).
 
 #### Authentication flow
 
-1. **Signup**: backend calls `auth.admin.create_user(email_confirm=True)` — users are created **pre-confirmed** (no email verification, works even when the project's confirm-email setting is on). `full_name` travels in `user_metadata` so the `on_auth_user_created` DB trigger can populate `profiles`.
-2. Backend then calls `sign_in_with_password` to return a session immediately; if that rare step fails, the response still returns 201 with `session: null` and the frontend tells the user to sign in.
-3. **Login**: `sign_in_with_password`; errors are mapped honestly — `invalid_credentials` → 401, `email_not_confirmed` → 403.
-4. Frontend stores the `{user, session}` block in `localStorage` and routes to `/dashboard`; `AppLayout` guards protected routes client-side.
+*(Updated 12/01/26 — self-managed auth; Supabase Auth no longer involved.)*
+
+1. **Signup**: backend bcrypt-hashes the password and inserts the `users` + `profiles` rows in one transaction (duplicate email → 409), then issues an opaque session token (`secrets.token_urlsafe(32)`) stored in `sessions` with a 1-hour expiry, returned as `expires_at` in unix seconds. Open signup is temporary — DEC-003 replaces it with invitations.
+2. **Login**: email lookup + `bcrypt.checkpw`; wrong password or unknown email both return 401 "Invalid email or password". A fresh login seeds the idle timer.
+3. **Authenticated requests**: frontend sends `Authorization: Bearer <token>` (via `apiFetch`); `login_required` resolves the token against `sessions` (expiry, revocation) and enforces the 5-minute idle timeout, resetting it on every authenticated request (DEC-004).
+4. **Logout**: `POST /api/logout` marks the session row revoked (durable across restarts) and clears the in-memory fast path; the frontend then clears `localStorage` and redirects.
+5. **Expiry (no refresh)**: when `expires_at` passes, the session is treated as signed out and the user signs in again — the A2 decision (refresh endpoint deferred); `isSessionActive()` clears expired sessions on read.
+6. Frontend stores the `{user, session}` block in `localStorage` and routes to `/dashboard`; `AppLayout` guards protected routes client-side with the session guard + countdown badge.
 
 ### 7.f. Informal Design Notes
 
-- **Why the admin API for signup**: Supabase's regular `sign_up` honors the project's "confirm email" setting (which is on for the hosted project), so new users got stuck unconfirmed. Creating users via `auth.admin.create_user(email_confirm=True)` sidesteps verification entirely — a product decision, not a hack.
-- **Honest error mapping**: login deliberately distinguishes "invalid credentials" (401) from "email not confirmed" (403) instead of masking everything as invalid credentials — the original masking made a real account look nonexistent.
-- **Sessions live in `localStorage`** (`ice-track.session`) as a placeholder: the backend returns Supabase tokens but there is no refresh logic yet. TODO: refresh the token when `expires_at` passes (noted in `lib/auth.js`).
-- **RLS is enabled but policy-less**: all 8 tables have row-level security on with zero policies, so direct client access is denied; the backend's `service_role` key bypasses RLS. Policies are pending finalized admin/member permissions — this is intentional "secure by default."
-- **Roles live in `profiles`, not Supabase auth**: `user_role` (admin/member) is a column on `profiles`; Supabase auth only holds credentials.
-- **Data endpoints require a verified Supabase JWT** (commit `61f872e`, 11/22/26): `login_required` in `app.py` returns 401 on a missing/malformed `Authorization` header and on an invalid/expired token, verifying via `auth.get_user` (signature, expiry and audience checked server-side by Supabase — no extra dependency). The verified user lands on `flask.g` for the upcoming role checks (D1).
+- **(12/01/26) Why we left Supabase**: the cloud project was paused and the team lost account access, blocking all development. DEC-005 migrated to local Postgres; the former admin-API-signup and email-confirmation workarounds below are historical.
+- **Honest error mapping** (retained principle): login distinguishes "invalid credentials" (401) from other failures instead of masking everything; under local auth the "email not confirmed" distinction disappeared because there is no email confirmation.
+- **Sessions live in `localStorage`** (`ice-track.session`): no refresh endpoint by decision (A2) — expired tokens are treated as signed out and the user signs in again; expiry is enforced client-side (`isSessionActive`) and server-side (`sessions.expires_at`). httpOnly cookies remain a possible hardening step (§9 open item).
+- **Data endpoints require a valid session token** (commit `61f872e`, 11/22/26; reworked 12/01/26): `login_required` in `app.py` returns 401 on a missing/malformed `Authorization` header and resolves the Bearer token against the local `sessions` table — expiry and revocation are checked locally with no network call. The verified user lands on `flask.g` for the upcoming role checks (D1).
 - **CORS is no longer wide open**: `CORS_ORIGINS` (comma-separated) restricts browser origins, defaulting to the Vite dev server (`http://localhost:5173`, `http://127.0.0.1:5173`); unlisted origins get no `Access-Control-Allow-Origin` header.
 - **Known mismatch (resolved)**: `/api/inventory` used to query a table named `Inventory`, but the schema defines `inventory_items` — fixed in commit `61f872e`; unit tests now assert the query targets `inventory_items` so the mismatch cannot return.
-- **Unused env vars**: `SUPABASE_PUBLISHABLE_KEY` is unused so far (reserved for future client-side use). `SUPABASE_JWKS_URL` is also still unused — token verification currently happens server-side via `auth.get_user`; local JWKS verification is the drop-in follow-up if per-request latency to Supabase ever matters.
+- **Backend env vars**: `DATABASE_URL` (local Postgres), `SESSION_IDLE_TIMEOUT` (seconds, default 300 — the DEC-004 default; the admin-facing control is REQ-010), `CORS_ORIGINS`. The Supabase env vars are gone.
+- **Session lifecycle (A2, 12/01/26)**: 5-minute idle timeout (DEC-004) enforced in `login_required` via an in-memory `last_activity` map keyed by user id (single-process Flask; restarts never force logouts — missing entries are treated as active). Logout revocation is durable in `sessions.revoked_at`, with an in-memory `revoked_tokens` set as an immediate fast path. The frontend adds a shared cross-tab timer (`ice-track.lastActivity`) and a top-right auto-sign-out countdown badge.
 - **Route renames**: original flat routes (`OrderEntry`, `ShipmentTracking`, …) were renamed (`Orders`, `Shipments`, …) when the protected shell landed — old paths 404 → redirect to `/`.
 - **Legacy template CSS removed**: the Vite starter's unlayered `h1`/`#root` rules were overriding Tailwind utilities; `index.css` now contains only shadcn tokens + theme, and the unused `App.css` was deleted.
 - **Landing page (`/`) is a placeholder** — basic hero + auth links for now; polish is deferred to a later pass.
@@ -545,10 +555,10 @@ Route pattern: validate input → acquire Supabase client → JSON response with
 
 ### 8.b. Unit Test Plan
 
-Test suite: `backend/tests/` (pytest) — `test_login.py` and `test_signup.py`. Run with `cd backend && source env/bin/activate && python -m pytest tests/ -v`. The Supabase client is mocked, so no `.env` or live database is required.
+Test suite: `backend/tests/` (pytest) — `test_login.py`, `test_signup.py`, `test_inventory.py`, `test_logout.py`, `test_idle_timeout.py`. Run with `cd backend && source env/bin/activate && python -m pytest tests/ -v`. The database seam is monkeypatched (`fake_db` fixture in `conftest.py` — a SQL-keyword router returning canned rows), so no `.env` or live database is required. The frontend has a small vitest suite (`cd frontend && npm test`) covering the pure session helpers with fake timers.
 
 > [!note] Implemented vs. planned
-> **UT-001–UT-011** (health/login) and **UT-033–UT-041** (signup) are implemented and passing as of build `c568b28` — 32 pytest cases (the validation rows are parametrized), executed 10/29/26. **UT-042–UT-047** (data-endpoint authentication, the inventory read, and CORS) are implemented and passing as of build `61f872e` — 45 pytest cases, executed 11/22/26. **UT-012–UT-032** are planned coverage for endpoints that are not built yet (logout, auth guards, roles, invitations, customers, orders) — added by Patricia Alfonso in commit `0cf6f9c`, 10/28/26.
+> **UT-001–UT-011** (health/login) and **UT-033–UT-041** (signup) are implemented and passing as of build `c568b28` — 32 pytest cases (the validation rows are parametrized), executed 10/29/26. **UT-042–UT-047** (data-endpoint authentication, the inventory read, and CORS) are implemented and passing as of build `61f872e` — 45 pytest cases, executed 11/22/26. **Update 12/01/26:** the Supabase→local-Postgres migration rewrote the suite against the new DB seam — **55 pytest cases** now pass offline. Message changes ripple through older rows: 503 is now "Database is unavailable" (UT-010/UT-040/UT-045), the 403 unconfirmed-email case is removed (UT-033 — no email confirmation exists locally), signup no longer has an auto-sign-in fallback (UT-037 — the session is issued in the same transaction), and the session payload drops `refresh_token`. Logout and idle-timeout coverage (UT-012/UT-013/UT-015 territory) is now implemented and passing (`test_logout.py`, `test_idle_timeout.py` — controllable-clock tests), plus frontend vitest coverage for `isExpired`/`isIdle`. **UT-012–UT-032** beyond logout (roles, invitations, customers, orders) remain planned for endpoints not built yet — added by Patricia Alfonso in commit `0cf6f9c`, 10/28/26.
 
 | Test ID | Unit/component | Objective | Setup / data | Procedure | Expected result | Requirement(s) |
 |---|---|---|---|---|---|---|
@@ -607,7 +617,7 @@ Test suite: `backend/tests/` (pytest) — `test_login.py` and `test_signup.py`. 
 
 ### 8.d. Unit Test / Retest Results
 
-Executed 10/29/26 against build `c568b28` with `python -m pytest tests/ -v`: **32 passed** (0.16s). Rows UT-012–UT-032 are not executed — those endpoints are not implemented yet. Re-executed 11/22/26 against build `61f872e`: **45 passed** (0 failed) — the original 32 still pass, plus the new UT-042–UT-047 authentication/CORS cases.
+Executed 10/29/26 against build `c568b28` with `python -m pytest tests/ -v`: **32 passed** (0.16s). Rows UT-012–UT-032 are not executed — those endpoints are not implemented yet. Re-executed 11/22/26 against build `61f872e`: **45 passed** (0 failed) — the original 32 still pass, plus the new UT-042–UT-047 authentication/CORS cases. Re-executed 12/01/26 after the local-Postgres migration: **55 passed** — the suite was rewritten against the `db` seam (older result rows below reflect the Supabase-era messages and are superseded where noted in §8.b).
 
 | Test ID | Build/version | Execution date | Tester | Actual result | Pass/fail | Defect ID | Retest result |
 |---|---|---|---|---|:---:|---|---|
@@ -640,7 +650,7 @@ Executed 10/29/26 against build `c568b28` with `python -m pytest tests/ -v`: **3
 
 ### 8.e. Integration Test Plan
 
-Unlike the unit tests in 8.b (Supabase mocked, single endpoint in isolation), integration tests exercise two or more real layers together. **Environment:** a dedicated Supabase test instance — the local stack from `config.toml` (`supabase start`) or a separate test project — with the backend's `.env` pointed at it; run the frontend (`npm run dev`) and backend (`python app.py`) for the UI tests. Tools: pytest + `requests`/Flask test client for backend↔Supabase, Playwright for frontend↔backend. Never execute against live team data — use unique test emails per run.
+Unlike the unit tests in 8.b (DB seam mocked, single endpoint in isolation), integration tests exercise two or more real layers together. **Environment (updated 12/01/26):** the local stack — `docker compose up -d db` (local Postgres, schema auto-applies) with the backend's `.env` `DATABASE_URL` pointed at it; run the frontend (`npm run dev`) and backend (`python app.py`) for the UI tests. Tools: pytest + Flask test client for backend↔Postgres, Playwright for frontend↔backend. The database is local and disposable — reset with `docker compose down -v && docker compose up -d db`; use unique test emails per run. The IT rows below describing Supabase Auth/triggers describe the pre-migration design and are retained as history; their intent (signup → user+profile+session → login → UI session → route guard) carries over unchanged.
 
 | Test ID | Integrated components | Objective | Setup / data | Procedure | Expected result | Requirement(s) |
 |---|---|---|---|---|---|---|
@@ -657,7 +667,7 @@ Unlike the unit tests in 8.b (Supabase mocked, single endpoint in isolation), in
 
 - First run 10/29/26 (Aaron): the full stack holds together — signup → `auth.users` (pre-confirmed) → `profiles` trigger → login → UI session → route guard is one unbroken chain end-to-end. The auth contract implemented in commit `c568b28` behaves identically against a fresh database as in mocks.
 - Both planned-to-fail tests failed for the *right* reasons: IT-005 reproduced the `Inventory` / `inventory_items` mismatch (PGRST205), and IT-006's API probe showed a data endpoint accepting requests with no token at all — R-002 is a confirmed live gap, not a hypothetical one.
-- Environment notes for the next tester: use `supabase start` from `config.toml` and point a **throwaway** `.env` at `localhost:54321`; never run these against the hosted project (that is what caused R-009). On this machine port 5000 on the host is claimed by macOS AirPlay, so run the test backend on an alternate port (5050 worked); Vite binds IPv6-only, so Playwright should target `localhost`, not `127.0.0.1`.
+- Environment notes for the next tester: use `supabase start` from `config.toml` and point a **throwaway** `.env` at `localhost:54321`; never run these against the hosted project (that is what caused R-009). On this machine port 5000 on the host is claimed by macOS AirPlay, so run the test backend on an alternate port (5050 worked); Vite binds IPv6-only, so Playwright should target `localhost`, not `127.0.0.1`. **Update 12/01/26:** with Supabase removed (DEC-005), the environment is now `docker compose up -d db` + `DATABASE_URL=postgresql://ice_track:ice_track_dev@localhost:5432/ice_track`; the AirPlay port-5000 note still applies (5001 worked for the migration's end-to-end checks).
 - Retest scope after fixes: IT-005 (single endpoint, minutes), IT-006 API half (once JWT validation lands, assert 401 JSON on tokenless calls), and rerun IT-001/IT-002 after any migration changes.
 
 ### 8.g. Integration Test / Retest Results
@@ -683,7 +693,7 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 | Risk / issue ID | Description | Category | Probability | Impact | Priority | Mitigation / resolution plan | Owner | Target date | Status |
 |---|---|---|---|---|---|---|---|---|---|
 | R-001 | All 8 tables have row-level security **enabled with no policies**, and the backend's `service_role` key bypasses RLS entirely — until policies exist, any client-side access is denied outright, and a leaked secret key would expose every table. Blocked on the admin/member permissions being defined (REQ-003). | Security | Medium | High | High | Define the admin/member permission matrix per entity, then write RLS policies in a new timestamped migration. Keep `service_role` backend-only (`.env` is gitignored, never sent to the frontend). **Update 11/27:** matrix decided — see DEC-002/DEC-002b in `meeting-notes/DECISIONS.md`; members are customer organizations with own-organization-only record visibility. RLS policy design can proceed (ticket B1). | Alex (permissions) / Nico (policies) | Week 3 | Open (decision made, policies pending) |
-| R-002 | API endpoints (e.g. `GET /api/inventory`) have no server-side authentication, and Flask runs with wide-open CORS (`CORS(app)`) — any origin can call any endpoint today. Harmless while only auth endpoints exist, but becomes a data-exposure risk the moment real records are served. | Security | High | High | High | Validate Supabase JWTs on protected routes (the reserved `SUPABASE_JWKS_URL` is for exactly this) and restrict CORS to the frontend origin. | Tony / Nico | Week 3 | Open |
+| R-002 | API endpoints (e.g. `GET /api/inventory`) have no server-side authentication, and Flask runs with wide-open CORS (`CORS(app)`) — any origin can call any endpoint today. Harmless while only auth endpoints exist, but becomes a data-exposure risk the moment real records are served. | Security | High | High | High | Validate Supabase JWTs on protected routes (the reserved `SUPABASE_JWKS_URL` is for exactly this) and restrict CORS to the frontend origin. **Update 12/01/26:** auth is now local (`login_required` resolves session tokens against the `sessions` table — no Supabase JWTs); same protection, simpler mechanism. Remaining: role-based 403 checks (D1). | Tony / Nico | Week 3 | Mitigated in code (retest pending) |
 | R-003 | Sessions are stored in `localStorage` with **no refresh flow** — once `expires_at` passes, users hit a dead session, and a token in `localStorage` is readable by any injected script (XSS). | Technical | High | Medium | Medium | Implement the refresh-token flow (TODO in `frontend/src/lib/auth.js`) before login/signup are called done; revisit httpOnly cookies as a hardening step before launch. | Aaron | Week 3 | Open (documented in code) |
 | R-004 | Requirements call for administrator-issued invitations (REQ-001, UC-01), but the shipped flow is open self-service signup — requirements and implementation have diverged. | Requirements / Scope | High | Medium | Medium | Either build the invitation flow before auth is declared complete, or get stakeholder sign-off to re-scope REQ-001 as self-service signup for this deliverable. **Update 11/27:** decided — build the invitation flow (option A); open signup is removed. See DEC-003 in `meeting-notes/DECISIONS.md`. | Alex / Aaron | Week 3 | Closed (DEC-003, 2026-11-27) |
 | R-005 | `GET /api/inventory` queries a table named `Inventory`, but the schema defines `inventory_items` — the endpoint returns 500 whenever it is exercised against the real database. | Quality | High (when used) | Low | Low | Rename the query to `inventory_items` when wiring the Inventory page; add an integration test so the mismatch cannot return. | Tony | Week 3 | Open (known) |
@@ -694,16 +704,17 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 | R-005 | `GET /api/inventory` queries a table named `Inventory`, but the schema defines `inventory_items` — the endpoint returns 500 whenever it is exercised against the real database. | Quality | High (when used) | Low | Low | Rename the query to `inventory_items`; guard the mismatch with tests. **Done 11/22/26 (commit `61f872e`, PR #22):** query renamed and unit tests assert the table name. Live retest (IT-005) against the test database pending. | Tony | Week 3 | Resolved in code (retest pending) |
 | R-006 | Alex's shipment-tracking branch diverged before the route restructure and shadcn adoption (own navbar, own CSS, old routes) — merging it as-is would create a second navigation and conflict with `AppLayout`/`NAV_ITEMS`. | Technical / Integration | Medium | Medium | Medium | Rebase `Alex---Shipment-Tracking-page` onto current `main`; port the sketch's content into `AppLayout` + shadcn components instead of carrying parallel styles. | Alex / Aaron | Week 3 (before merge) | Open |
 | R-007 | The unit test plan (UT-001–UT-041) far exceeds implemented coverage: UT-012–UT-032 target endpoints that do not exist yet (logout, auth guards, roles, invitations, customers, orders). Defects could slip through those areas. | Quality | Medium | Medium | Medium | Track implemented vs. planned explicitly (done in §8.b); pair every new endpoint with its planned test rows in the same PR. | Patricia | Week 5 | In progress (plan tracked) |
-| R-008 | Local and hosted Supabase configurations drifted: `config.toml` disables email confirmations locally, but the hosted project has them on — this already caused the "confirm email" bug during signup testing. | Configuration | Low | Medium | Low | Signup no longer depends on the setting (admin API pre-confirms every user, so behavior is deterministic); document hosted auth settings in the repo so drift is caught in review. | Nico | Done | Mitigated |
-| R-009 | User accounts created before the admin-API change exist on the hosted project as unconfirmed and cannot log in (observed during live testing 10/29). | Operations | Low | Low | Low | Delete affected users in Supabase Dashboard → Authentication → Users (or confirm them via the admin API), then re-sign-up with the current flow. | Aaron | 10/31/26 | Open (one-off cleanup) |
+| R-008 | Local and hosted Supabase configurations drifted: `config.toml` disables email confirmations locally, but the hosted project has them on — this already caused the "confirm email" bug during signup testing. | Configuration | Low | Medium | Low | **Closed 12/01/26:** Supabase removed entirely (DEC-005) — self-managed auth has no hosted/local configuration to drift. | Nico | Done | Closed (migration) |
+| R-009 | User accounts created before the admin-API change exist on the hosted project as unconfirmed and cannot log in (observed during live testing 10/29). | Operations | Low | Low | Low | **Closed 12/01/26:** the hosted project is abandoned (DEC-005, local Postgres, fresh schema) — the affected accounts are moot. | Aaron | Done | Closed (migration) |
 
 ### Areas Needing Further Analysis
 
 - ~~Admin vs. member permission matrix per table/operation — this blocks R-001 (RLS policies) and REQ-003; needs a decision before Week 3.~~ **Resolved 11/27** — see DEC-002/DEC-002b in `meeting-notes/DECISIONS.md` (members are customer organizations; strict own-organization visibility). Remaining analysis: owning-organization schema migration design (ticket B1).
 - ~~Idle-timeout configuration ownership and reset semantics (GEN-008) — who may configure the interval, what input resets it, how sessions behave across tabs.~~ **Resolved 11/27** — see DEC-004 in `meeting-notes/DECISIONS.md`: **5-minute default**, configurable by the administrator through an easy admin-facing control; any authenticated API request resets the timer; one shared timer across tabs; expiry returns 401 and redirects to `/login`.
-- Session storage strategy: keep `localStorage` (simple, XSS-exposed) vs. move to httpOnly cookies (more infrastructure) before launch.
-- Token refresh design: silent client-side refresh vs. proxying refreshes through the Flask backend.
-- Production deployment target — today everything runs locally with only Supabase in the cloud; hosting for frontend and backend is undetermined (noted in §3.b).
+- Session storage strategy: keep `localStorage` (simple, XSS-exposed) vs. move to httpOnly cookies (more infrastructure) before launch. *(Update 12/01/26: expiry + idle sign-out now enforced on both sides; refresh intentionally deferred — this item remains open only for the httpOnly-cookie hardening option.)*
+- ~~Token refresh design: silent client-side refresh vs. proxying refreshes through the Flask backend.~~ **Resolved 12/01/26 (A2):** no refresh endpoint — expired sessions sign the user out gracefully (ticket-approved option).
+- ~~Production deployment target — today everything runs locally with only Supabase in the cloud; hosting for frontend and backend is undetermined (noted in §3.b).~~ **Resolved 12/01/26 (DEC-005):** the deliverable is local-only by decision — the app now runs entirely locally (Docker Compose Postgres + local Flask/Vite); no hosting target needed.
+- ~~Which hosted Supabase auth settings do we standardize on (confirm-email off?), and who documents them? (R-008)~~ **Resolved 12/01/26 (DEC-005):** Supabase removed — self-managed auth has no hosted settings to standardize.
 - ~~Reconcile the `Inventory` / `inventory_items` naming once and for all (code vs. schema).~~ Resolved 11/22/26 (commit `61f872e`) — the code now uses the schema's `inventory_items` everywhere, with tests asserting it.
 
 ### Unanswered Questions
@@ -712,7 +723,7 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 - [ ] Must the backend validate JWTs before any non-auth data endpoint goes live, or is the open-API phase acceptable until launch? (R-002)
 - [ ] Do we keep self-service signup alongside the invitation flow when it is built, or does it replace one of them? (R-004)
 - [x] Must the backend validate JWTs before any non-auth data endpoint goes live, or is the open-API phase acceptable until launch? (R-002) — **Resolved 11/22/26:** all data endpoints now enforce JWT validation via the `login_required` decorator (commit `61f872e`); new data endpoints must be decorated before they go live.
-- [ ] Which hosted Supabase auth settings do we standardize on (confirm-email off?), and who documents them? (R-008)
+- [x] Which hosted Supabase auth settings do we standardize on (confirm-email off?), and who documents them? (R-008) — **Answered 12/01/26 (DEC-005):** Supabase removed entirely; auth is self-managed locally.
 - [ ] Disposition of Alex's branch: rebase onto the shadcn shell, or treat the sketch as design-only and rebuild the page? (R-006)
 
 ---
@@ -840,19 +851,20 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 | 10/29 | Aaron | 1.4 | Integrated Supabase auth in Flask: pre-confirmed admin signup (no email verification) with session serialization and login error mapping | 2 | GitHub commits — `app.py`, `.env.example` |
 | 10/29 | Aaron | 1.7 | Added and ran pytest coverage for the signup and login endpoints (32 tests passing) | 1 | `backend/tests/` — signup/login test cases |
 | 10/29 | Nico | 1.2 | Designed the UML Component Architecture diagram illustrating the application's major components, interfaces, and relationships | 1 | UML Component Architecture diagram |
-| **Total** | | | | **31** | |
+| 12/01 | Aaron | 1.3 / 1.4 | Migrated the backend off Supabase onto locally-hosted Postgres (self-managed bcrypt auth, session tokens, psycopg data layer, Docker Compose db service, schema port, test-suite rewrite, PRs #24/#25) and implemented the A2 session lifecycle (idle timeout, server-side logout, cross-tab sync, countdown badge); updated README, CLAUDE.md, DECISIONS.md, and this notebook | 3 | GitHub commits `1d7dde1`, `fc4d421`, `4abe807`, `3199cc2` — PRs #24, #25 |
+| **Total** | | | | **34** | |
 
 ## Hours by Team Member
 
 | Team member | Current period | Cumulative hours |
 |---|---:|---:|
-| Aaron Cayanan | 7 | 11 |
+| Aaron Cayanan | 10 | 14 |
 | Marcos Munez | 7 | 8 |
 | Patricia Alfonso | 4 | 7 |
 | Matthew Guiao | 0 | 1 |
 | Alex Ivaniuk | 3 | 4 |
 | Nicolas Reyasbautista | 1 | 4 |
-| **Total** | **20** | **31** |
+| **Total** | **23** | **34** |
 
 
 ---
