@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, Navigate, useNavigate } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -11,21 +11,33 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { isAuthenticated, setSession } from "@/lib/auth";
+import { isSessionActive, setSession } from "@/lib/auth";
+
+const IDLE_REASON_MESSAGES = {
+  expired: "Your session expired. Please sign in again.",
+  signedOut: "You have been signed out.",
+};
 
 const API_URL =
   import.meta.env.VITE_API_URL || "http://127.0.0.1:5000";
 
 function Login() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [message, setMessage] = useState("");
   const [messageType, setMessageType] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Already signed in — straight to the dashboard.
-  if (isAuthenticated()) {
+  // Reason the user landed here signed-out (from idle timeout / sign-out).
+  const reason = IDLE_REASON_MESSAGES[location.state?.reason] ??
+    IDLE_REASON_MESSAGES[new URLSearchParams(window.location.search).get("reason")] ??
+    "";
+
+  // Already signed in — straight to the dashboard. Expiry-aware: an expired
+  // session is cleared instead of bouncing the user back into the app.
+  if (isSessionActive()) {
     return <Navigate to="/dashboard" replace />;
   }
 
@@ -127,7 +139,7 @@ function Login() {
               Remember me
             </label>
 
-            {message && (
+            {(message || reason) && (
               <p
                 className={
                   messageType === "error"
@@ -136,7 +148,7 @@ function Login() {
                 }
                 role={messageType === "error" ? "alert" : "status"}
               >
-                {message}
+                {message || reason}
               </p>
             )}
           </CardContent>

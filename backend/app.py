@@ -1,4 +1,5 @@
 import os
+import time
 from functools import wraps
 
 from dotenv import load_dotenv
@@ -41,6 +42,30 @@ def get_supabase_client() -> Client | None:
     return create_client(supabase_url, supabase_key)
 
 
+# --- Session lifecycle (GEN-007/GEN-008, DEC-004) ----------------------------
+# The API is the source of truth for session state: every authenticated
+# request resets the inactivity timer, and an idle session gets a 401 with a
+# session-expired message on its next request.
+
+# 5 minutes is the DEC-004 default; the env var exists so deployments can
+# change it without a code change. The admin-facing settings control is
+# REQ-010 (separate ticket).
+SESSION_IDLE_TIMEOUT_SECONDS = int(os.getenv("SESSION_IDLE_TIMEOUT", "300"))
+
+# In-memory state: keyed per user / token. Single-process Flask only — under
+# multiple workers these maps would diverge (known dev-scale limitation).
+# Missing entries are treated as active, so a backend restart never
+# mass-logs-out users; revoked tokens "come back" until their JWT expires
+# after a restart.
+last_activity: dict[str, float] = {}
+revoked_tokens: set[str] = set()
+
+
+def now() -> float:
+    """Clock indirection so tests can control time."""
+    return time.time()
+
+
 def serialize_session(session) -> dict | None:
     """Shape a supabase-py Session for JSON; None means "no session yet"
     (e.g. auto sign-in after signup failed)."""
@@ -60,7 +85,8 @@ def login_required(view):
     """Reject requests without a valid Supabase access token (GEN-004).
 
     Verifies the Bearer token against Supabase Auth (signature, expiry and
-    audience are checked server-side) and stores the authenticated user on
+    audience are checked server-side), enforces the idle timeout and the
+    revoked-token set (GEN-008/GEN-007), and stores the authenticated user on
     flask.g for the wrapped view.
     """
 
@@ -68,15 +94,19 @@ def login_required(view):
     def wrapped(*args, **kwargs):
         auth_header = request.headers.get("Authorization", "")
         scheme, _, token = auth_header.partition(" ")
-        if scheme.lower() != "bearer" or not token.strip():
+        token = token.strip()
+        if scheme.lower() != "bearer" or not token:
             return {"error": "Authentication required"}, 401
+
+        if token in revoked_tokens:
+            return {"error": "Session expired"}, 401
 
         supabase = get_supabase_client()
         if supabase is None:
             return {"error": "Supabase is not configured"}, 503
 
         try:
-            response = supabase.auth.get_user(token.strip())
+            response = supabase.auth.get_user(token)
         except Exception:
             # get_user raises on any Supabase Auth API error; see
             # https://supabase.com/docs/reference/python/auth-getuser
@@ -84,6 +114,17 @@ def login_required(view):
 
         if response is None or response.user is None:
             return {"error": "Invalid or expired token"}, 401
+
+        user_id = str(response.user.id)
+        last_seen = last_activity.get(user_id)
+        if (
+            last_seen is not None
+            and now() - last_seen > SESSION_IDLE_TIMEOUT_SECONDS
+        ):
+            return {"error": "Session expired due to inactivity"}, 401
+
+        # Any authenticated request resets the idle timer (DEC-004).
+        last_activity[user_id] = now()
 
         g.user = response.user
         return view(*args, **kwargs)
@@ -123,6 +164,9 @@ def login():
 
         if response.user is None:
             return {"error": "Invalid email or password"}, 401
+
+        # A fresh login always starts with a full idle window (DEC-004).
+        last_activity[str(response.user.id)] = now()
 
         return {
             "message": "Login successful",
@@ -192,6 +236,7 @@ def signup():
                 {"email": email, "password": password}
             )
             session = serialize_session(signin.session)
+            last_activity[str(created.user.id)] = now()
             message = "Account created"
         except AuthApiError:
             app.logger.exception("Signup: user created but auto sign-in failed")
@@ -216,6 +261,46 @@ def signup():
     except Exception:
         app.logger.exception("Unable to complete signup")
         return {"error": "Account creation is unavailable"}, 502
+
+
+@app.post("/api/logout")
+def logout():
+    """Revoke the caller's session server-side (GEN-007).
+
+    Supabase sign_out revokes the refresh-token family, but an unexpired JWT
+    access token can still pass get_user afterwards — so the token is also
+    added to the in-memory revoked set, which login_required rejects. Logout
+    is idempotent from the client's perspective: any Supabase error is logged
+    and still answered with 204.
+    """
+    auth_header = request.headers.get("Authorization", "")
+    scheme, _, token = auth_header.partition(" ")
+    token = token.strip()
+    if scheme.lower() != "bearer" or not token:
+        return {"error": "Authentication required"}, 401
+
+    revoked_tokens.add(token)
+    # The activity map is keyed by user, not token; identify the owner via
+    # Supabase so the idle entry is cleared too.
+    user_id = None
+    supabase = get_supabase_client()
+    if supabase is not None:
+        try:
+            response = supabase.auth.get_user(token)
+            if response is not None and response.user is not None:
+                user_id = str(response.user.id)
+        except Exception:
+            app.logger.exception("Logout: unable to identify token owner")
+
+        try:
+            supabase.auth.sign_out(token)
+        except Exception:
+            app.logger.exception("Logout: Supabase sign_out failed")
+
+    if user_id is not None:
+        last_activity.pop(user_id, None)
+
+    return "", 204
 
 
 @app.get("/api/inventory")
