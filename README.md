@@ -96,9 +96,24 @@ http://127.0.0.1:5000
 |---|---|---|---|
 | GET | `/api/health` | Confirms the backend is running | No |
 | POST | `/api/login` | Signs in with email/password | Yes |
-| POST | `/api/signup` | Creates an account (open signup for now) | Yes |
+| POST | `/api/signup` | Retired — always 410 (accounts are invitation-only, DEC-003) | No |
 | POST | `/api/logout` | Revokes the caller's session server-side | Yes |
+| POST | `/api/invitations` | Creates a single-use invitation link (admin only) | Yes |
+| GET | `/api/invitations` | Lists the organization's invitations (admin only) | Yes |
+| POST | `/api/invitations/<token>/accept` | Redeems an invitation and creates the account | Yes |
 | GET | `/api/inventory` | Retrieves inventory records (Bearer token required) | Yes |
+| GET | `/api/customers` | Lists the org's customers; `?search=` supports `*`/`?` wildcards (DEC-020) | Yes |
+| GET | `/api/customers/<id>` | Retrieves one customer with shipping/billing addresses | Yes |
+| POST | `/api/customers` | Creates a customer (admin only) | Yes |
+| PUT | `/api/customers/<id>` | Updates a customer and its addresses (admin only) | Yes |
+| DELETE | `/api/customers/<id>` | Deletes a customer (admin only; 409 when orders reference it) | Yes |
+
+Customer records are scoped to the caller's organization: both roles can read,
+and admins can create/update/delete. Each customer has a status (`preferred`,
+`ok`, `shaky`), which will drive the order-size limits in order entry
+(ORD-012), plus separate shipping and billing addresses. Name search accepts
+`*` (any run of characters) and `?` (exactly one); a literal `%` or `_` is
+matched as text.
 
 Test the health endpoint:
 
