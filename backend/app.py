@@ -1,4 +1,5 @@
 import os
+import re
 import secrets
 import time
 from datetime import datetime, timedelta, timezone
@@ -491,6 +492,404 @@ def get_inventory():
     except Exception:
         app.logger.exception("Unable to retrieve inventory")
         return {"error": "Unable to retrieve inventory"}, 500
+
+
+# --- Customers (C2, REQ-005/UC-04, ORD-002, GEN-013/GEN-014) -----------------
+# A customer is one `customers` row plus up to two `customer_addresses` child
+# rows (kind: shipping/billing). Both roles read their own organization's
+# customers; only admins create/update/delete (DEC-002). Names are free text,
+# stored verbatim, so hyphenated components survive (GEN-013).
+
+CUSTOMER_STATUSES = ("preferred", "ok", "shaky")
+_ADDRESS_FIELDS = ("address_line_1", "address_line_2", "city", "state", "postal_code")
+_EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+
+
+def _text(value):
+    """Trim a JSON string field, treating anything else as empty."""
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _iso(value):
+    """Serialize a timestamp for JSON; tests may seed plain strings."""
+    return value.isoformat() if hasattr(value, "isoformat") else value
+
+
+def _build_search_pattern(term):
+    """Translate the user's glob search into a SQL ILIKE pattern (GEN-014).
+
+    `*` matches any run of characters and `?` matches exactly one; literal
+    `%`, `_` and `\\` typed by the user are escaped so they match verbatim.
+    Matching is "contains": ILIKE matches the whole string, so the pattern is
+    padded with `%` at each edge that does not already carry one. That makes
+    `Sm*` and `O*-Bri` behave as users expect (`O*-Bri` finds
+    "O'Neil-Brian"). Returns None for a blank term (no search filter).
+    """
+    term = (term or "").strip()
+    if not term:
+        return None
+
+    escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    pattern = escaped.replace("*", "%").replace("?", "_")
+    if not pattern.startswith("%"):
+        pattern = f"%{pattern}"
+    if not pattern.endswith("%"):
+        pattern = f"{pattern}%"
+    return pattern
+
+
+def _clean_address(value):
+    """Normalize an address object; blank fields become None."""
+    if not isinstance(value, dict):
+        return None
+    cleaned = {}
+    for field in _ADDRESS_FIELDS:
+        text = _text(value.get(field))
+        cleaned[field] = text or None
+    return cleaned
+
+
+def _validate_customer_payload(request_data):
+    """Return (payload, None) or (None, error message).
+
+    Name and a shipping address line 1 are the minimum (UT-025). Status must
+    be one of the enum values (UT-027); email is optional but format-checked.
+    Billing defaults to a copy of shipping ("same as shipping").
+    """
+    if not isinstance(request_data, dict):
+        return None, "Name and shipping address are required"
+
+    name = _text(request_data.get("name"))
+    if not name:
+        return None, "Name is required"
+
+    status = _text(request_data.get("status")) or "ok"
+    if status not in CUSTOMER_STATUSES:
+        return None, "Status must be 'preferred', 'ok', or 'shaky'"
+
+    email = _text(request_data.get("email"))
+    if email and not _EMAIL_RE.match(email):
+        return None, "Enter a valid email address"
+
+    shipping = _clean_address(request_data.get("shipping_address"))
+    if not shipping or not shipping["address_line_1"]:
+        return None, "Shipping address line 1 is required"
+
+    billing = _clean_address(request_data.get("billing_address"))
+    if not billing or not billing["address_line_1"]:
+        billing = dict(shipping)
+
+    return {
+        "name": name,
+        "email": email or None,
+        "phone": _text(request_data.get("phone")) or None,
+        "status": status,
+        "notes": _text(request_data.get("notes")) or None,
+        "shipping": shipping,
+        "billing": billing,
+    }, None
+
+
+def _serialize_address(row):
+    if row is None:
+        return None
+    return {field: row[field] for field in _ADDRESS_FIELDS}
+
+
+def _serialize_customer(row, addresses_by_kind=None):
+    """One customer in the shape the frontend consumes.
+
+    Addresses are nested as `shipping_address` / `billing_address`; a missing
+    kind serializes to None (the list query may load none).
+    """
+    addresses = addresses_by_kind or {}
+    return {
+        "id": str(row["id"]),
+        "name": row["name"],
+        "email": row["email"],
+        "phone": row["phone"],
+        "status": row["status"],
+        "notes": row["notes"],
+        "created_at": _iso(row["created_at"]),
+        "updated_at": _iso(row["updated_at"]),
+        "shipping_address": _serialize_address(addresses.get("shipping")),
+        "billing_address": _serialize_address(addresses.get("billing")),
+    }
+
+
+def _load_addresses(customer_ids):
+    """Fetch address rows for the given customers, grouped by kind."""
+    ids = [str(customer_id) for customer_id in customer_ids]
+    if not ids:
+        return {}
+    rows = db.query(
+        """
+        select customer_id, kind, address_line_1, address_line_2, city, state,
+               postal_code
+        from customer_addresses
+        where customer_id = any(%s::uuid[])
+        """,
+        (ids,),
+    )
+    grouped = {}
+    for row in rows:
+        grouped.setdefault(str(row["customer_id"]), {})[row["kind"]] = row
+    return grouped
+
+
+_CUSTOMER_COLUMNS = (
+    "id, name, email, phone, status, notes, created_at, updated_at"
+)
+
+
+@app.get("/api/customers")
+@login_required
+def list_customers():
+    pattern = _build_search_pattern(request.args.get("search", ""))
+
+    try:
+        sql = f"""
+            select {_CUSTOMER_COLUMNS}
+            from customers
+            where org_id = %s
+        """
+        params = [g.user["org_id"]]
+        if pattern is not None:
+            sql += " and (name ilike %s or email ilike %s or phone ilike %s)"
+            params.extend([pattern, pattern, pattern])
+        sql += " order by name"
+
+        rows = db.query(sql, tuple(params))
+        addresses = _load_addresses([row["id"] for row in rows])
+        data = [
+            _serialize_customer(row, addresses.get(str(row["id"]), {}))
+            for row in rows
+        ]
+        return {"data": data}, 200
+
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to list customers")
+        return {"error": "Unable to list customers"}, 500
+
+
+@app.get("/api/customers/<customer_id>")
+@login_required
+def get_customer(customer_id):
+    try:
+        rows = db.query(
+            f"""
+            select {_CUSTOMER_COLUMNS}
+            from customers
+            where id = %s and org_id = %s
+            """,
+            (customer_id, g.user["org_id"]),
+        )
+        if not rows:
+            return {"error": "Customer not found"}, 404
+
+        customer = rows[0]
+        addresses = _load_addresses([customer["id"]])
+        return {
+            "data": _serialize_customer(
+                customer, addresses.get(str(customer["id"]), {})
+            )
+        }, 200
+
+    except pg_errors.InvalidTextRepresentation:
+        # A non-UUID id cannot match any customer.
+        return {"error": "Customer not found"}, 404
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to retrieve customer")
+        return {"error": "Unable to retrieve customer"}, 500
+
+
+@app.post("/api/customers")
+@login_required
+@require_role("admin")
+def create_customer():
+    payload, error = _validate_customer_payload(
+        request.get_json(silent=True) or {}
+    )
+    if error:
+        return {"error": error}, 400
+
+    try:
+        with db.transaction() as cur:
+            cur.execute(
+                """
+                insert into customers
+                    (org_id, name, email, phone, status, notes, created_by)
+                values (%s, %s, %s, %s, %s::public.customer_status, %s, %s)
+                returning id, name, email, phone, status, notes,
+                          created_at, updated_at
+                """,
+                (
+                    g.user["org_id"],
+                    payload["name"],
+                    payload["email"],
+                    payload["phone"],
+                    payload["status"],
+                    payload["notes"],
+                    g.user["id"],
+                ),
+            )
+            customer = cur.fetchone()
+
+            for kind in ("shipping", "billing"):
+                address = payload[kind]
+                cur.execute(
+                    """
+                    insert into customer_addresses
+                        (customer_id, kind, address_line_1, address_line_2,
+                         city, state, postal_code, created_by)
+                    values (%s, %s::public.customer_address_kind,
+                            %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        customer["id"],
+                        kind,
+                        address["address_line_1"],
+                        address["address_line_2"],
+                        address["city"],
+                        address["state"],
+                        address["postal_code"],
+                        g.user["id"],
+                    ),
+                )
+
+        return {
+            "message": "Customer created",
+            "data": _serialize_customer(
+                customer,
+                {"shipping": payload["shipping"], "billing": payload["billing"]},
+            ),
+        }, 201
+
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to create customer")
+        return {"error": "Unable to create customer"}, 502
+
+
+@app.put("/api/customers/<customer_id>")
+@login_required
+@require_role("admin")
+def update_customer(customer_id):
+    payload, error = _validate_customer_payload(
+        request.get_json(silent=True) or {}
+    )
+    if error:
+        return {"error": error}, 400
+
+    try:
+        with db.transaction() as cur:
+            cur.execute(
+                """
+                update customers
+                set name = %s,
+                    email = %s,
+                    phone = %s,
+                    status = %s::public.customer_status,
+                    notes = %s
+                where id = %s and org_id = %s
+                returning id, name, email, phone, status, notes,
+                          created_at, updated_at
+                """,
+                (
+                    payload["name"],
+                    payload["email"],
+                    payload["phone"],
+                    payload["status"],
+                    payload["notes"],
+                    customer_id,
+                    g.user["org_id"],
+                ),
+            )
+            customer = cur.fetchone()
+            if customer is None:
+                return {"error": "Customer not found"}, 404
+
+            for kind in ("shipping", "billing"):
+                address = payload[kind]
+                cur.execute(
+                    """
+                    insert into customer_addresses
+                        (customer_id, kind, address_line_1, address_line_2,
+                         city, state, postal_code, created_by)
+                    values (%s, %s::public.customer_address_kind,
+                            %s, %s, %s, %s, %s, %s)
+                    on conflict (customer_id, kind) do update
+                    set address_line_1 = excluded.address_line_1,
+                        address_line_2 = excluded.address_line_2,
+                        city = excluded.city,
+                        state = excluded.state,
+                        postal_code = excluded.postal_code
+                    """,
+                    (
+                        customer["id"],
+                        kind,
+                        address["address_line_1"],
+                        address["address_line_2"],
+                        address["city"],
+                        address["state"],
+                        address["postal_code"],
+                        g.user["id"],
+                    ),
+                )
+
+        return {
+            "message": "Customer updated",
+            "data": _serialize_customer(
+                customer,
+                {"shipping": payload["shipping"], "billing": payload["billing"]},
+            ),
+        }, 200
+
+    except pg_errors.InvalidTextRepresentation:
+        return {"error": "Customer not found"}, 404
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to update customer")
+        return {"error": "Unable to update customer"}, 502
+
+
+@app.delete("/api/customers/<customer_id>")
+@login_required
+@require_role("admin")
+def delete_customer(customer_id):
+    try:
+        with db.transaction() as cur:
+            cur.execute(
+                """
+                delete from customers
+                where id = %s and org_id = %s
+                returning id
+                """,
+                (customer_id, g.user["org_id"]),
+            )
+            deleted = cur.fetchone()
+
+        if deleted is None:
+            return {"error": "Customer not found"}, 404
+        return "", 204
+
+    except pg_errors.ForeignKeyViolation:
+        # orders.customer_id is on delete restrict: keep the customer when
+        # orders reference it rather than cascading those away.
+        return {"error": "Customer has orders and cannot be deleted"}, 409
+    except pg_errors.InvalidTextRepresentation:
+        return {"error": "Customer not found"}, 404
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to delete customer")
+        return {"error": "Unable to delete customer"}, 502
 
 
 if __name__ == "__main__":

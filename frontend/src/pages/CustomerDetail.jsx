@@ -1,10 +1,9 @@
-import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, Pencil } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { ArrowLeft, Pencil, Trash2 } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Card,
-  CardAction,
   CardContent,
   CardHeader,
   CardTitle,
@@ -12,42 +11,34 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { StatusPill } from "@/components/StatusPill";
-import { formatStatus } from "@/lib/format";
+import { isAdmin } from "@/lib/auth";
+import {
+  customerToForm,
+  deleteCustomer,
+  getCustomer,
+  updateCustomer,
+  validateCustomerForm,
+} from "@/lib/customers-api";
 import { cn } from "@/lib/utils";
-import { customers } from "@/lib/customer-data";
 
 // Matches the Input component's styling so the edit-mode <select> blends in.
 const fieldClasses =
   "h-8 w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 text-base transition-colors outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 md:text-sm";
 
-// Seed the edit form from a mock record (or blanks when not found).
-function formFrom(record) {
-  if (!record) {
-    return {
-      name: "",
-      email: "",
-      phone: "",
-      status: "ok",
-      address_line_1: "",
-      address_line_2: "",
-      city: "",
-      state: "",
-      postal_code: "",
-      notes: "",
-    };
-  }
-  return {
-    name: record.name,
-    email: record.email,
-    phone: record.phone,
-    status: record.status,
-    address_line_1: record.shippingAddress.address_line_1,
-    address_line_2: record.shippingAddress.address_line_2 ?? "",
-    city: record.shippingAddress.city,
-    state: record.shippingAddress.state,
-    postal_code: record.shippingAddress.postal_code,
-    notes: record.notes ?? "",
-  };
+function displayDate(value) {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "—" : date.toLocaleDateString();
+}
+
+function Field({ id, label, error, children }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <Label htmlFor={id}>{label}</Label>
+      {children}
+      {error && <p className="text-xs text-destructive">{error}</p>}
+    </div>
+  );
 }
 
 function AddressBlock({ title, address, description }) {
@@ -60,17 +51,23 @@ function AddressBlock({ title, address, description }) {
         )}
       </CardHeader>
       <CardContent>
-        <address className="text-sm not-italic leading-relaxed">
-          {address.address_line_1}
-          {address.address_line_2 ? (
-            <>
-              <br />
-              {address.address_line_2}
-            </>
-          ) : null}
-          <br />
-          {address.city}, {address.state} {address.postal_code}
-        </address>
+        {address ? (
+          <address className="text-sm not-italic leading-relaxed">
+            {address.address_line_1}
+            {address.address_line_2 ? (
+              <>
+                <br />
+                {address.address_line_2}
+              </>
+            ) : null}
+            <br />
+            {[address.city, address.state, address.postal_code]
+              .filter(Boolean)
+              .join(", ")}
+          </address>
+        ) : (
+          <p className="text-sm text-muted-foreground">Not provided.</p>
+        )}
       </CardContent>
     </Card>
   );
@@ -78,29 +75,132 @@ function AddressBlock({ title, address, description }) {
 
 function CustomerDetail() {
   const { id } = useParams();
-  const customer = customers.find((c) => c.id === id);
-  // Local edits applied after "Save" — mock only (no backend); resets when
-  // navigating to a different customer or reloading the page.
-  const [edits, setEdits] = useState(null);
+  const navigate = useNavigate();
+  const [customer, setCustomer] = useState(null);
+  const [status, setStatus] = useState("loading");
+  const [loadError, setLoadError] = useState("");
   const [isEditing, setIsEditing] = useState(false);
+  const [form, setForm] = useState(customerToForm({}));
+  const [errors, setErrors] = useState({});
+  const [message, setMessage] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [prevId, setPrevId] = useState(id);
-  const [form, setForm] = useState(() => formFrom(customer));
 
-  // Drop saved edits when navigating between customers — adjust state during
+  // Reset the page when navigating between customers — adjust state during
   // render (React's recommended pattern; setState-in-effect is banned).
   if (prevId !== id) {
     setPrevId(id);
-    setEdits(null);
+    setCustomer(null);
+    setStatus("loading");
     setIsEditing(false);
-    setForm(formFrom(customer));
+    setErrors({});
+    setMessage("");
   }
+
+  useEffect(() => {
+    let ignore = false;
+    getCustomer(id)
+      .then((record) => {
+        if (ignore) return;
+        if (!record) {
+          setStatus("notfound");
+          return;
+        }
+        setCustomer(record);
+        setForm(customerToForm(record));
+        setStatus("ready");
+      })
+      .catch((error) => {
+        if (ignore) return;
+        if (error instanceof Error && /not found/i.test(error.message)) {
+          setStatus("notfound");
+        } else {
+          setLoadError(
+            error instanceof Error ? error.message : "Unable to load customer",
+          );
+          setStatus("error");
+        }
+      });
+    return () => {
+      ignore = true;
+    };
+  }, [id]);
 
   function update(field) {
-    return (event) =>
-      setForm((prev) => ({ ...prev, [field]: event.target.value }));
+    return (event) => {
+      const value = event.target.value;
+      setForm((prev) => ({ ...prev, [field]: value }));
+      setErrors((prev) => (prev[field] ? { ...prev, [field]: undefined } : prev));
+    };
   }
 
-  if (!customer) {
+  function handleEdit() {
+    setForm(customerToForm(customer));
+    setErrors({});
+    setMessage("");
+    setIsEditing(true);
+  }
+
+  function handleCancel() {
+    setForm(customerToForm(customer));
+    setErrors({});
+    setMessage("");
+    setIsEditing(false);
+  }
+
+  async function handleSave(event) {
+    event.preventDefault();
+
+    const nextErrors = validateCustomerForm(form);
+    setErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) return;
+
+    setMessage("");
+    setIsSaving(true);
+    try {
+      const updated = await updateCustomer(customer.id, form);
+      setCustomer(updated);
+      setForm(customerToForm(updated));
+      setIsEditing(false);
+    } catch (error) {
+      setMessage(
+        error instanceof Error ? error.message : "Unable to save customer",
+      );
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function handleDelete() {
+    if (
+      !window.confirm(
+        `Delete “${customer.name}”? This cannot be undone.`,
+      )
+    ) {
+      return;
+    }
+
+    setMessage("");
+    setIsDeleting(true);
+    try {
+      await deleteCustomer(customer.id);
+      navigate("/customers");
+    } catch (error) {
+      setMessage(
+        error instanceof Error ? error.message : "Unable to delete customer",
+      );
+      setIsDeleting(false);
+    }
+  }
+
+  if (status === "loading") {
+    return (
+      <p className="text-sm text-muted-foreground">Loading customer…</p>
+    );
+  }
+
+  if (status === "notfound") {
     return (
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">
@@ -119,34 +219,21 @@ function CustomerDetail() {
     );
   }
 
-  // What the page displays: saved edits layered over the mock record.
-  const display = edits ?? customer;
-
-  function handleSave(event) {
-    event.preventDefault();
-    // Placeholder only — no backend yet. Would PUT /api/customers/:id here.
-    console.log("placeholder customer update:", customer.id, form);
-    setEdits({
-      ...display,
-      name: form.name,
-      email: form.email,
-      phone: form.phone,
-      status: form.status,
-      notes: form.notes || null,
-      shippingAddress: {
-        address_line_1: form.address_line_1,
-        address_line_2: form.address_line_2 || null,
-        city: form.city,
-        state: form.state,
-        postal_code: form.postal_code,
-      },
-    });
-    setIsEditing(false);
-  }
-
-  function handleCancel() {
-    setForm(formFrom(display));
-    setIsEditing(false);
+  if (status === "error") {
+    return (
+      <div>
+        <h1 className="text-2xl font-semibold tracking-tight">Customers</h1>
+        <p className="mt-2 text-sm font-medium text-destructive" role="alert">
+          {loadError}
+        </p>
+        <Link
+          to="/customers"
+          className={cn(buttonVariants({ variant: "outline" }), "mt-4")}
+        >
+          Back to customers
+        </Link>
+      </div>
+    );
   }
 
   return (
@@ -162,28 +249,38 @@ function CustomerDetail() {
       <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <h1 className="text-2xl font-semibold tracking-tight">
-            {display.name}
+            {customer.name}
           </h1>
-          <StatusPill status={display.status} />
+          <StatusPill status={customer.status} />
         </div>
-        {!isEditing && (
-          <Button
-            variant="outline"
-            className="gap-2"
-            onClick={() => {
-              setForm(formFrom(display));
-              setIsEditing(true);
-            }}
-          >
-            <Pencil className="size-4" aria-hidden="true" />
-            Edit
-          </Button>
+        {!isEditing && isAdmin() && (
+          <div className="flex items-center gap-2">
+            <Button variant="outline" className="gap-2" onClick={handleEdit}>
+              <Pencil className="size-4" aria-hidden="true" />
+              Edit
+            </Button>
+            <Button
+              variant="destructive"
+              className="gap-2"
+              onClick={handleDelete}
+              disabled={isDeleting}
+            >
+              <Trash2 className="size-4" aria-hidden="true" />
+              {isDeleting ? "Deleting…" : "Delete"}
+            </Button>
+          </div>
         )}
       </div>
       <p className="mt-2 text-sm text-muted-foreground">
-        Added {display.createdAt}
-        {display.phone ? ` · ${display.phone}` : ""}
+        Added {displayDate(customer.created_at)}
+        {customer.phone ? ` · ${customer.phone}` : ""}
       </p>
+
+      {message && (
+        <p className="mt-4 text-sm font-medium text-destructive" role="alert">
+          {message}
+        </p>
+      )}
 
       {isEditing ? (
         <form onSubmit={handleSave} noValidate>
@@ -192,36 +289,34 @@ function CustomerDetail() {
               <CardTitle>Edit customer</CardTitle>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
-              <div className="flex flex-col gap-2">
-                <Label htmlFor="edit-name">Name</Label>
+              <Field id="edit-name" label="Name" error={errors.name}>
                 <Input
                   id="edit-name"
                   value={form.name}
                   onChange={update("name")}
+                  aria-invalid={Boolean(errors.name)}
                 />
-              </div>
+              </Field>
               <div className="grid gap-4 sm:grid-cols-2">
-                <div className="flex flex-col gap-2">
-                  <Label htmlFor="edit-email">Email</Label>
+                <Field id="edit-email" label="Email" error={errors.email}>
                   <Input
                     id="edit-email"
                     type="email"
                     value={form.email}
                     onChange={update("email")}
+                    aria-invalid={Boolean(errors.email)}
                   />
-                </div>
-                <div className="flex flex-col gap-2">
-                  <Label htmlFor="edit-phone">Phone</Label>
+                </Field>
+                <Field id="edit-phone" label="Phone">
                   <Input
                     id="edit-phone"
                     type="tel"
                     value={form.phone}
                     onChange={update("phone")}
                   />
-                </div>
+                </Field>
               </div>
-              <div className="flex flex-col gap-2">
-                <Label htmlFor="edit-status">Status</Label>
+              <Field id="edit-status" label="Status">
                 <select
                   id="edit-status"
                   value={form.status}
@@ -232,49 +327,118 @@ function CustomerDetail() {
                   <option value="ok">OK</option>
                   <option value="shaky">Shaky</option>
                 </select>
-              </div>
+              </Field>
+
+              <h3 className="text-sm font-medium">Shipping address</h3>
+              <Field
+                id="edit-address-line-1"
+                label="Address line 1"
+                error={errors.address_line_1}
+              >
+                <Input
+                  id="edit-address-line-1"
+                  value={form.address_line_1}
+                  onChange={update("address_line_1")}
+                  aria-invalid={Boolean(errors.address_line_1)}
+                />
+              </Field>
+              <Field id="edit-address-line-2" label="Address line 2 (optional)">
+                <Input
+                  id="edit-address-line-2"
+                  value={form.address_line_2}
+                  onChange={update("address_line_2")}
+                />
+              </Field>
               <div className="grid gap-4 sm:grid-cols-3">
-                <div className="flex flex-col gap-2 sm:col-span-3">
-                  <Label htmlFor="edit-address-line-1">Address line 1</Label>
-                  <Input
-                    id="edit-address-line-1"
-                    value={form.address_line_1}
-                    onChange={update("address_line_1")}
-                  />
-                </div>
-                <div className="flex flex-col gap-2 sm:col-span-3">
-                  <Label htmlFor="edit-address-line-2">
-                    Address line 2 (optional)
-                  </Label>
-                  <Input
-                    id="edit-address-line-2"
-                    value={form.address_line_2}
-                    onChange={update("address_line_2")}
-                  />
-                </div>
-                <div className="flex flex-col gap-2">
-                  <Label htmlFor="edit-city">City</Label>
+                <Field id="edit-city" label="City">
                   <Input id="edit-city" value={form.city} onChange={update("city")} />
-                </div>
-                <div className="flex flex-col gap-2">
-                  <Label htmlFor="edit-state">State</Label>
+                </Field>
+                <Field id="edit-state" label="State">
                   <Input
                     id="edit-state"
                     value={form.state}
                     onChange={update("state")}
                   />
-                </div>
-                <div className="flex flex-col gap-2">
-                  <Label htmlFor="edit-postal">Postal code</Label>
+                </Field>
+                <Field id="edit-postal" label="Postal code">
                   <Input
                     id="edit-postal"
                     value={form.postal_code}
                     onChange={update("postal_code")}
                   />
-                </div>
+                </Field>
               </div>
-              <div className="flex flex-col gap-2">
-                <Label htmlFor="edit-notes">Notes</Label>
+
+              <h3 className="text-sm font-medium">Billing address</h3>
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="size-4 accent-primary"
+                  checked={form.billingSame}
+                  onChange={(event) => {
+                    const checked = event.target.checked;
+                    setForm((prev) => ({ ...prev, billingSame: checked }));
+                    setErrors((prev) =>
+                      prev.billing_line_1
+                        ? { ...prev, billing_line_1: undefined }
+                        : prev,
+                    );
+                  }}
+                />
+                Same as shipping address
+              </label>
+
+              {!form.billingSame && (
+                <>
+                  <Field
+                    id="edit-billing-line-1"
+                    label="Billing address line 1"
+                    error={errors.billing_line_1}
+                  >
+                    <Input
+                      id="edit-billing-line-1"
+                      value={form.billing_line_1}
+                      onChange={update("billing_line_1")}
+                      aria-invalid={Boolean(errors.billing_line_1)}
+                    />
+                  </Field>
+                  <Field
+                    id="edit-billing-line-2"
+                    label="Billing address line 2 (optional)"
+                  >
+                    <Input
+                      id="edit-billing-line-2"
+                      value={form.billing_line_2}
+                      onChange={update("billing_line_2")}
+                    />
+                  </Field>
+                  <div className="grid gap-4 sm:grid-cols-3">
+                    <Field id="edit-billing-city" label="City">
+                      <Input
+                        id="edit-billing-city"
+                        value={form.billing_city}
+                        onChange={update("billing_city")}
+                      />
+                    </Field>
+                    <Field id="edit-billing-state" label="State">
+                      <Input
+                        id="edit-billing-state"
+                        value={form.billing_state}
+                        onChange={update("billing_state")}
+                      />
+                    </Field>
+                    <Field id="edit-billing-postal" label="Postal code">
+                      <Input
+                        id="edit-billing-postal"
+                        value={form.billing_postal}
+                        onChange={update("billing_postal")}
+                      />
+                    </Field>
+                  </div>
+                </>
+              )}
+
+              <Field id="edit-notes" label="Notes">
                 <textarea
                   id="edit-notes"
                   value={form.notes}
@@ -282,13 +446,15 @@ function CustomerDetail() {
                   rows={3}
                   className={cn(fieldClasses, "h-auto resize-y py-2")}
                 />
-              </div>
+              </Field>
             </CardContent>
             <div className="flex justify-end gap-3 px-(--card-spacing) pb-(--card-spacing)">
               <Button type="button" variant="ghost" onClick={handleCancel}>
                 Cancel
               </Button>
-              <Button type="submit">Save changes</Button>
+              <Button type="submit" disabled={isSaving}>
+                {isSaving ? "Saving…" : "Save changes"}
+              </Button>
             </div>
           </Card>
         </form>
@@ -301,15 +467,15 @@ function CustomerDetail() {
             <CardContent>
               <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
                 <dt className="text-muted-foreground">Email</dt>
-                <dd className="truncate">{display.email}</dd>
+                <dd className="truncate">{customer.email || "—"}</dd>
                 <dt className="text-muted-foreground">Phone</dt>
-                <dd className="tabular-nums">{display.phone || "—"}</dd>
+                <dd className="tabular-nums">{customer.phone || "—"}</dd>
                 <dt className="text-muted-foreground">Status</dt>
                 <dd>
-                  <StatusPill status={display.status} />
+                  <StatusPill status={customer.status} />
                 </dd>
                 <dt className="text-muted-foreground">Notes</dt>
-                <dd>{display.notes || "—"}</dd>
+                <dd>{customer.notes || "—"}</dd>
               </dl>
             </CardContent>
           </Card>
@@ -317,93 +483,31 @@ function CustomerDetail() {
           <div className="space-y-4">
             <AddressBlock
               title="Shipping address"
-              address={display.shippingAddress}
+              address={customer.shipping_address}
             />
             <AddressBlock
               title="Billing address"
-              address={display.billingAddress}
-              description="Separate billing address — not modeled in the schema yet."
+              address={customer.billing_address}
             />
           </div>
 
           <Card>
             <CardHeader className="border-b border-border pb-4">
               <CardTitle>Related orders</CardTitle>
-              <CardAction>
-                <Link
-                  to="/orders"
-                  className="text-sm font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-                >
-                  View all
-                </Link>
-              </CardAction>
             </CardHeader>
             <CardContent>
-              {display.relatedOrders.length === 0 ? (
-                <p className="py-3 text-sm text-muted-foreground">
-                  No orders yet.
-                </p>
-              ) : (
-                <ul className="divide-y divide-border">
-                  {display.relatedOrders.map((order) => (
-                    <li
-                      key={order.id}
-                      className="flex items-center justify-between gap-3 py-2.5 first:pt-0"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium">
-                          #{order.orderNumber}
-                        </p>
-                        <p className="text-xs text-muted-foreground">
-                          {order.total} · {order.date}
-                        </p>
-                      </div>
-                      <StatusPill status={order.status} />
-                    </li>
-                  ))}
-                </ul>
-              )}
+              <p className="py-3 text-sm text-muted-foreground">
+                No orders yet.
+              </p>
             </CardContent>
           </Card>
 
           <Card>
             <CardHeader className="border-b border-border pb-4">
               <CardTitle>Related trouble tickets</CardTitle>
-              <CardAction>
-                <Link
-                  to="/trouble-tickets"
-                  className="text-sm font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-                >
-                  View all
-                </Link>
-              </CardAction>
             </CardHeader>
             <CardContent>
-              {display.relatedTickets.length === 0 ? (
-                <p className="py-3 text-sm text-muted-foreground">
-                  No tickets.
-                </p>
-              ) : (
-                <ul className="divide-y divide-border">
-                  {display.relatedTickets.map((ticket) => (
-                    <li
-                      key={ticket.id}
-                      className="flex items-start justify-between gap-3 py-2.5 first:pt-0"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium">
-                          {ticket.title}
-                        </p>
-                        <p className="text-xs text-muted-foreground">
-                          #{ticket.ticketNumber} ·{" "}
-                          {formatStatus(ticket.status)}
-                        </p>
-                      </div>
-                      <StatusPill status={ticket.priority} />
-                    </li>
-                  ))}
-                </ul>
-              )}
+              <p className="py-3 text-sm text-muted-foreground">No tickets.</p>
             </CardContent>
           </Card>
         </div>

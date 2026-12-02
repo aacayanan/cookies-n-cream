@@ -318,6 +318,29 @@ setting no longer affects onboarding).
 
 ---
 
+## DEC-020 — Customer name search wildcard syntax (GEN-014)
+
+**Status:** Approved · **Date:** 2026-12-02 · **Approver:** aacayanan (C2 planning session)
+
+**Decision:** Customer search accepts a documented **glob** syntax, translated to a
+parameterized SQL `ILIKE`:
+
+- `*` matches any run of characters; `?` matches exactly one character.
+- A term with no wildcard is treated as "contains" (wrapped in `%…%`).
+- Literal `%`, `_` and `\` typed by the user are escaped, so they match verbatim.
+- Matching is case-insensitive and runs across name, email, and phone.
+- Syntax is shown in the Customers search box and documented here.
+
+The audit brief reused the number "DEC-005" for this question, but the approved
+DEC-005 is the Supabase→local-Postgres migration (`DECISIONS.md`); no wildcard
+decision existed until now. The notebook's UT-028 (`search=Sm*` returns
+"Smith-Lee" and "Smyth") is satisfied by this syntax; the C2 ticket's
+`O%-Bri` example is expressed as `O*-Bri`.
+
+**Affected requirements:** REQ-005, GEN-014. **Affected tickets:** C2.
+
+---
+
 ## Cross-references
 
 | Decision | Blocks | Resolves |
@@ -328,3 +351,4 @@ setting no longer affects onboarding).
 | DEC-005 | local Postgres baseline, C1 migration | Supabase unavailability |
 | DEC-018 | C2, C3, C5, C6 data models | ORD-002/003/004, INV-001–008 |
 | DEC-019 | C1+ schema changes, migration verification | No migration/rollback convention existed |
+| DEC-020 | C2 customer search | GEN-014 wildcard syntax (audit-brief DEC-005 collision) |
