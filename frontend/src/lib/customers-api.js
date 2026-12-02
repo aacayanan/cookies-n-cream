@@ -3,6 +3,11 @@
 // (shipping fields plus billingSame + billing_* fields) and are mapped here.
 import { apiFetch } from "./api";
 
+// Shown under the status control: status is a credit/reliability tier that
+// drives the order-size limits enforced at order entry (ORD-012).
+export const CUSTOMER_STATUS_HELP =
+  "Controls order-size limits: Preferred is unlimited, OK up to $3,000, Shaky up to $500.";
+
 const ADDRESS_FIELDS = [
   "address_line_1",
   "address_line_2",

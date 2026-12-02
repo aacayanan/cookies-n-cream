@@ -13,6 +13,7 @@ import { Label } from "@/components/ui/label";
 import { StatusPill } from "@/components/StatusPill";
 import { isAdmin } from "@/lib/auth";
 import {
+  CUSTOMER_STATUS_HELP,
   customerToForm,
   deleteCustomer,
   getCustomer,
@@ -327,6 +328,9 @@ function CustomerDetail() {
                   <option value="ok">OK</option>
                   <option value="shaky">Shaky</option>
                 </select>
+                <p className="text-xs text-muted-foreground">
+                  {CUSTOMER_STATUS_HELP}
+                </p>
               </Field>
 
               <h3 className="text-sm font-medium">Shipping address</h3>

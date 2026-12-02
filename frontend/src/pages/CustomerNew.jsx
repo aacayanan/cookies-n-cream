@@ -15,6 +15,7 @@ import { Label } from "@/components/ui/label";
 import { StatusPill } from "@/components/StatusPill";
 import { isAdmin } from "@/lib/auth";
 import {
+  CUSTOMER_STATUS_HELP,
   createCustomer,
   emptyCustomerForm,
   validateCustomerForm,
@@ -145,6 +146,9 @@ function CustomerNew() {
                 <option value="ok">OK</option>
                 <option value="shaky">Shaky</option>
               </select>
+              <p className="text-xs text-muted-foreground">
+                {CUSTOMER_STATUS_HELP}
+              </p>
             </Field>
             <div>
               <p className="mb-1.5 text-xs text-muted-foreground">
