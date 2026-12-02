@@ -311,6 +311,36 @@ Stop the containers:
 docker compose down
 ```
 
+## Trying the Shipment Module (C4)
+
+The shipment module needs the C4 migration and seed data. On a fresh volume the
+migration applies automatically; on an existing volume, apply it by hand (see
+[Schema changes and migrations](#schema-changes-and-migrations)).
+
+```bash
+docker compose exec backend python db/seed_dev.py            # admin + shipping catalogue
+docker compose exec backend python db/seed_demo_shipment.py  # demo customer/order/shipment
+```
+
+Sign in as the seeded admin (`admin@dev.local` / `dev-admin-123` by default, both
+overridable through `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`) and walk the module:
+
+| # | Where | What to check |
+|---|---|---|
+| 1 | **Shipping settings** (`/shipping-settings`, admin only) | The four tabs (Regions, Methods, Vendors, Rates) load. Add, edit and delete an entry. Deleting a method or vendor that a shipment uses returns a 409 "in use" message. Members do not see the page in the sidebar and are refused by the API. |
+| 2 | **Customers → a customer → Edit** | Each address has a **Region** select fed by the global region list. Save and reload; the region persists. |
+| 3 | **Shipments → New shipment** | Pick an order. Its lines show the quantity still unshipped. Choose a destination region, then add a box: only methods and authorized vendors valid for that region are offered, each with its rate and vendor rating. The shipping cost updates from the rate — typing a cost in the request is ignored. |
+| 4 | **Shipment detail** | The box table shows the box number, method, vendor and cost. Change the status (admin) and watch the **activity history** grow (NB-004). A member may only move a shipment to *delivered* or *delayed* and add a note. |
+| 5 | **Shipment detail → Record loss/damage** | Enter a problem type, description, vendor and cost. The record appears with a linked **trouble ticket** in the trouble-ticket module. |
+| 6 | **Shipment detail → reshipment** | Create a reshipment from a lost shipment; the new shipment points back at the original. |
+| 7 | **Customers → edit the shipped customer's shipping address** | The save is refused with 409 until the address matches what shipped (GEN-030). Billing-address and non-address edits still save. |
+| 8 | **Shipment detail → delete inside the retention window** | Refused ("retained for 30 days after delivery and payment"). A shipment with a null delivery or payment milestone is never released. |
+| 9 | **Shipments → Reports** | *Ready to ship*, *Shipped not delivered* (with a shipped-date range) and *Lost / damaged* (with a period) all render. A reversed date range is a 400. |
+
+The same paths are covered offline by `backend/tests/test_shipments.py`,
+`test_shipping_catalog.py` and `test_reports_shipments.py`, and against a real
+Postgres by `backend/db/verify/verify_c4_schema.sh`.
+
 ## Team Git Workflow
 
 Do not develop directly on `main`.
