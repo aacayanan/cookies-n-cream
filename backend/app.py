@@ -13,6 +13,7 @@ from psycopg import errors as pg_errors
 
 import auth_store
 import db
+import shipment_logic
 
 
 load_dotenv()
@@ -539,13 +540,20 @@ def _build_search_pattern(term):
 
 
 def _clean_address(value):
-    """Normalize an address object; blank fields become None."""
+    """Normalize an address object; blank fields become None.
+
+    `region_id` is a UUID rather than free text, so it is kept as given and
+    only blanked when it is absent or empty (SHP-004: the region decides which
+    shipping options apply to the destination).
+    """
     if not isinstance(value, dict):
         return None
     cleaned = {}
     for field in _ADDRESS_FIELDS:
         text = _text(value.get(field))
         cleaned[field] = text or None
+    region_id = value.get("region_id")
+    cleaned["region_id"] = region_id if isinstance(region_id, str) and region_id else None
     return cleaned
 
 
@@ -593,7 +601,10 @@ def _validate_customer_payload(request_data):
 def _serialize_address(row):
     if row is None:
         return None
-    return {field: row[field] for field in _ADDRESS_FIELDS}
+    address = {field: row[field] for field in _ADDRESS_FIELDS}
+    region_id = row.get("region_id") if hasattr(row, "get") else None
+    address["region_id"] = str(region_id) if region_id else None
+    return address
 
 
 def _serialize_customer(row, addresses_by_kind=None):
@@ -625,7 +636,7 @@ def _load_addresses(customer_ids):
     rows = db.query(
         """
         select customer_id, kind, address_line_1, address_line_2, city, state,
-               postal_code
+               postal_code, region_id
         from customer_addresses
         where customer_id = any(%s::uuid[])
         """,
@@ -635,6 +646,26 @@ def _load_addresses(customer_ids):
     for row in rows:
         grouped.setdefault(str(row["customer_id"]), {})[row["kind"]] = row
     return grouped
+
+
+def _customer_has_shipment(customer_id, org_id):
+    """True when the customer has a shipment (GEN-030).
+
+    A shipped destination must not be rewritten by a later edit to the
+    customer master, so a shipping-address change is refused once a shipment
+    exists for one of the customer's orders.
+    """
+    rows = db.query(
+        """
+        select 1
+        from shipments s
+        join orders o on o.id = s.order_id
+        where o.customer_id = %s and o.org_id = %s
+        limit 1
+        """,
+        (customer_id, org_id),
+    )
+    return bool(rows)
 
 
 _CUSTOMER_COLUMNS = (
@@ -745,9 +776,9 @@ def create_customer():
                     """
                     insert into customer_addresses
                         (customer_id, kind, address_line_1, address_line_2,
-                         city, state, postal_code, created_by)
+                         city, state, postal_code, region_id, created_by)
                     values (%s, %s::public.customer_address_kind,
-                            %s, %s, %s, %s, %s, %s)
+                            %s, %s, %s, %s, %s, %s, %s)
                     """,
                     (
                         customer["id"],
@@ -757,6 +788,7 @@ def create_customer():
                         address["city"],
                         address["state"],
                         address["postal_code"],
+                        address["region_id"],
                         g.user["id"],
                     ),
                 )
@@ -785,6 +817,29 @@ def update_customer(customer_id):
     )
     if error:
         return {"error": error}, 400
+
+    # GEN-030: a shipping address must not change once the customer has a
+    # shipment. The shipment keeps its own frozen copy of the destination, so
+    # a later master-data edit cannot rewrite where the goods went — but the
+    # edit is refused outright rather than silently diverging. Only the
+    # shipping address is protected: a billing-address change, or a change to
+    # the name, phone, notes or status, stays allowed.
+    try:
+        stored = _load_addresses([customer_id]).get(str(customer_id), {})
+        current_shipping = _serialize_address(stored.get("shipping"))
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+
+    if shipment_logic.shipping_address_changed(current_shipping, payload["shipping"]):
+        try:
+            has_shipment = _customer_has_shipment(customer_id, g.user["org_id"])
+        except psycopg.OperationalError:
+            return {"error": "Database is unavailable"}, 503
+        if has_shipment:
+            return {
+                "error": "The shipping address cannot be changed after a "
+                "shipment has been created"
+            }, 409
 
     try:
         with db.transaction() as cur:
@@ -820,15 +875,16 @@ def update_customer(customer_id):
                     """
                     insert into customer_addresses
                         (customer_id, kind, address_line_1, address_line_2,
-                         city, state, postal_code, created_by)
+                         city, state, postal_code, region_id, created_by)
                     values (%s, %s::public.customer_address_kind,
-                            %s, %s, %s, %s, %s, %s)
+                            %s, %s, %s, %s, %s, %s, %s)
                     on conflict (customer_id, kind) do update
                     set address_line_1 = excluded.address_line_1,
                         address_line_2 = excluded.address_line_2,
                         city = excluded.city,
                         state = excluded.state,
-                        postal_code = excluded.postal_code
+                        postal_code = excluded.postal_code,
+                        region_id = excluded.region_id
                     """,
                     (
                         customer["id"],
@@ -838,6 +894,7 @@ def update_customer(customer_id):
                         address["city"],
                         address["state"],
                         address["postal_code"],
+                        address["region_id"],
                         g.user["id"],
                     ),
                 )
@@ -890,6 +947,1516 @@ def delete_customer(customer_id):
     except Exception:
         app.logger.exception("Unable to delete customer")
         return {"error": "Unable to delete customer"}, 502
+
+
+# ===========================================================================
+# Shipments (C4) — SHP-001..SHP-014, GEN-030, NB-004
+# ===========================================================================
+
+_SHIPMENT_COLUMNS = """
+    s.id, s.org_id, s.order_id, s.carrier, s.tracking_number, s.status,
+    s.shipped_at, s.estimated_delivery_date, s.delivered_at,
+    s.payment_received_at, s.shipping_cost,
+    s.destination_address_id, s.destination_address_line_1,
+    s.destination_address_line_2, s.destination_city, s.destination_state,
+    s.destination_postal_code, s.destination_region_id,
+    s.reshipment_of_shipment_id, s.created_at, s.updated_at
+"""
+
+# The retention trigger refuses a delete with this SQLSTATE; the API turns it
+# into an honest 409 rather than a 500 (SHP-011).
+RETENTION_SQLSTATE = "ICE01"
+
+
+def _shipment_filters(args):
+    """Build the WHERE clause and parameters for the shipment list (SHP-007).
+
+    Filters: customer name (DEC-020 glob), destination city, destination
+    address, status, shipped date range, expected delivery date range.
+    """
+    clauses = ["s.org_id = %s"]
+    params = [g.user["org_id"]]
+
+    pattern = _build_search_pattern(args.get("customer", ""))
+    if pattern is not None:
+        clauses.append("c.name ilike %s")
+        params.append(pattern)
+
+    city = _text(args.get("city"))
+    if city:
+        clauses.append("s.destination_city ilike %s")
+        params.append(f"%{city}%")
+
+    address = _text(args.get("address"))
+    if address:
+        clauses.append(
+            "(s.destination_address_line_1 ilike %s "
+            "or s.destination_address_line_2 ilike %s)"
+        )
+        params.extend([f"%{address}%", f"%{address}%"])
+
+    status = _text(args.get("status"))
+    if status:
+        clauses.append("s.status = %s::public.shipment_status")
+        params.append(status)
+
+    for column, arg in (
+        ("s.shipped_at", "shipped_from"),
+        ("s.shipped_at", "shipped_to"),
+        ("s.estimated_delivery_date", "expected_from"),
+        ("s.estimated_delivery_date", "expected_to"),
+    ):
+        value = _text(args.get(arg))
+        if not value:
+            continue
+        if arg.endswith("_from"):
+            clauses.append(f"{column} >= %s")
+        else:
+            clauses.append(f"{column} <= %s")
+        params.append(value)
+
+    return " and ".join(clauses), tuple(params)
+
+
+def _load_shipment_boxes(shipment_ids):
+    """Boxes for the given shipments, with their method and vendor names."""
+    ids = [str(shipment_id) for shipment_id in shipment_ids]
+    if not ids:
+        return {}
+    rows = db.query(
+        """
+        select b.id, b.shipment_id, b.box_number, b.shipping_method_id,
+               b.shipping_vendor_id, b.shipping_cost, b.notes,
+               m.name as shipping_method_name,
+               v.name as shipping_vendor_name,
+               v.rating as shipping_vendor_rating
+        from shipment_boxes b
+        join shipping_methods m on m.id = b.shipping_method_id
+        join shipping_vendors v on v.id = b.shipping_vendor_id
+        where b.shipment_id = any(%s::uuid[])
+        order by b.shipment_id, b.box_number
+        """,
+        (ids,),
+    )
+    grouped = {}
+    for row in rows:
+        grouped.setdefault(str(row["shipment_id"]), []).append(row)
+    return grouped
+
+
+def _load_shipment_events(shipment_ids):
+    """The activity history for the given shipments, newest last (NB-004)."""
+    ids = [str(shipment_id) for shipment_id in shipment_ids]
+    if not ids:
+        return {}
+    rows = db.query(
+        """
+        select id, shipment_id, status, location, notes, occurred_at, created_by
+        from shipment_events
+        where shipment_id = any(%s::uuid[])
+        order by shipment_id, occurred_at desc, created_at desc
+        """,
+        (ids,),
+    )
+    grouped = {}
+    for row in rows:
+        grouped.setdefault(str(row["shipment_id"]), []).append(row)
+    return grouped
+
+
+def _load_loss_damage(shipment_ids):
+    """Lost and damaged box records for the given shipments (SHP-008)."""
+    ids = [str(shipment_id) for shipment_id in shipment_ids]
+    if not ids:
+        return {}
+    rows = db.query(
+        """
+        select l.id, l.shipment_id, l.shipment_box_id, l.problem_type,
+               l.description, l.shipping_vendor_id, l.cost, l.ticket_id,
+               l.reported_at, v.name as shipping_vendor_name,
+               t.ticket_number
+        from shipment_loss_damage l
+        join shipping_vendors v on v.id = l.shipping_vendor_id
+        left join trouble_tickets t on t.id = l.ticket_id
+        where l.shipment_id = any(%s::uuid[])
+        order by l.reported_at desc
+        """,
+        (ids,),
+    )
+    grouped = {}
+    for row in rows:
+        grouped.setdefault(str(row["shipment_id"]), []).append(row)
+    return grouped
+
+
+@app.get("/api/shipments")
+@login_required
+def list_shipments():
+    """List the caller's organization's shipments (SHP-001, SHP-007)."""
+    where, params = _shipment_filters(request.args)
+
+    try:
+        rows = db.query(
+            f"""
+            select {_SHIPMENT_COLUMNS},
+                   o.order_number, c.id as customer_id, c.name as customer_name
+            from shipments s
+            join orders o on o.id = s.order_id
+            join customers c on c.id = o.customer_id
+            where {where}
+            order by s.created_at desc
+            """,
+            params,
+        )
+
+        boxes = _load_shipment_boxes([row["id"] for row in rows])
+        data = []
+        for row in rows:
+            shipment = shipment_logic.serialize_shipment(row)
+            shipment["order_number"] = row["order_number"]
+            shipment["customer_id"] = str(row["customer_id"])
+            shipment["customer_name"] = row["customer_name"]
+            shipment["box_count"] = len(boxes.get(str(row["id"]), []))
+            data.append(shipment)
+
+        return {"data": data}, 200
+
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to list shipments")
+        return {"error": "Unable to list shipments"}, 500
+
+
+@app.get("/api/shipments/<shipment_id>")
+@login_required
+def get_shipment(shipment_id):
+    """One shipment with its boxes, activity history and loss/damage records."""
+    try:
+        rows = db.query(
+            f"""
+            select {_SHIPMENT_COLUMNS},
+                   o.order_number, o.status as order_status,
+                   c.id as customer_id, c.name as customer_name
+            from shipments s
+            join orders o on o.id = s.order_id
+            join customers c on c.id = o.customer_id
+            where s.id = %s and s.org_id = %s
+            """,
+            (shipment_id, g.user["org_id"]),
+        )
+        if not rows:
+            return {"error": "Shipment not found"}, 404
+
+        row = rows[0]
+        shipment = shipment_logic.serialize_shipment(row)
+        shipment["order_number"] = row["order_number"]
+        shipment["order_status"] = row["order_status"]
+        shipment["customer_id"] = str(row["customer_id"])
+        shipment["customer_name"] = row["customer_name"]
+
+        key = str(row["id"])
+        box_rows = _load_shipment_boxes([row["id"]]).get(key, [])
+        shipment["box_count"] = len(box_rows)
+        shipment["boxes"] = [shipment_logic.serialize_box(b) for b in box_rows]
+        shipment["events"] = [
+            shipment_logic.serialize_event(e)
+            for e in _load_shipment_events([row["id"]]).get(key, [])
+        ]
+        shipment["loss_damage"] = [
+            shipment_logic.serialize_loss_damage(l)
+            for l in _load_loss_damage([row["id"]]).get(key, [])
+        ]
+
+        return {"data": shipment}, 200
+
+    except pg_errors.InvalidTextRepresentation:
+        return {"error": "Shipment not found"}, 404
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to retrieve shipment")
+        return {"error": "Unable to retrieve shipment"}, 500
+
+
+@app.post("/api/shipments")
+@login_required
+@require_role("admin")
+def create_shipment():
+    """Create a shipment with its boxes (SHP-002, SHP-003).
+
+    The shipping cost is derived from the maintained rates, never taken from
+    the client. No inventory is consumed here: consuming order reservations
+    belongs to C3, which owns the reservation records this module records the
+    shipped quantities against.
+    """
+    payload, error = shipment_logic.validate_create_payload(
+        request.get_json(silent=True) or {}
+    )
+    if error:
+        return {"error": error}, 400
+
+    try:
+        with db.transaction() as cur:
+            # The order and its destination. 404 when the order is unknown or
+            # belongs to another organization.
+            cur.execute(
+                """
+                select o.id, o.customer_id, o.order_number,
+                       a.id as address_id, a.address_line_1, a.address_line_2,
+                       a.city, a.state, a.postal_code, a.region_id
+                from orders o
+                join customers c on c.id = o.customer_id
+                left join customer_addresses a
+                       on a.customer_id = c.id and a.kind = 'shipping'
+                where o.id = %s and o.org_id = %s
+                """,
+                (payload["order_id"], g.user["org_id"]),
+            )
+            order = cur.fetchone()
+            if order is None:
+                return {"error": "Order not found"}, 404
+
+            # The order lines being shipped, so a box may only carry lines of
+            # this order and no more than the line holds.
+            cur.execute(
+                """
+                select oi.id, oi.quantity,
+                       coalesce(
+                         (select sum(sbi.quantity)
+                            from shipment_box_items sbi
+                            join shipment_boxes sb on sb.id = sbi.shipment_box_id
+                            join shipments s on s.id = sb.shipment_id
+                           where sbi.order_item_id = oi.id
+                             and s.order_id = %s),
+                         0
+                       ) as already_shipped
+                from order_items oi
+                where oi.order_id = %s
+                """,
+                (order["id"], order["id"]),
+            )
+            order_items = {
+                str(item["id"]): item for item in cur.fetchall()
+            }
+
+            region_id = order["region_id"]
+            total_cost = 0.0
+            box_rows = []
+
+            for box in payload["boxes"]:
+                # The method and the vendor must belong to the caller's org,
+                # carry the same shipping type (the authorization rule), and
+                # both be valid for the destination region.
+                cur.execute(
+                    """
+                    select m.id as method_id, m.shipping_type as method_type,
+                           m.region_id as method_region,
+                           v.id as vendor_id, v.shipping_type as vendor_type,
+                           v.region_id as vendor_region
+                    from shipping_methods m
+                    join shipping_vendors v on v.id = %s
+                    where m.id = %s and m.org_id = %s and v.org_id = %s
+                    """,
+                    (
+                        box["shipping_vendor_id"],
+                        box["shipping_method_id"],
+                        g.user["org_id"],
+                        g.user["org_id"],
+                    ),
+                )
+                pairing = cur.fetchone()
+                if pairing is None:
+                    return {
+                        "error": "A box names a shipping method or vendor that "
+                        "does not exist"
+                    }, 400
+
+                if pairing["method_type"] != pairing["vendor_type"]:
+                    return {
+                        "error": "The shipping vendor is not authorized for "
+                        "that shipping method"
+                    }, 400
+
+                if region_id is not None and (
+                    pairing["method_region"] != region_id
+                    or pairing["vendor_region"] != region_id
+                ):
+                    return {
+                        "error": "The shipping method and vendor are not "
+                        "valid for the destination region"
+                    }, 400
+
+                # The rate is the authorization record and the price.
+                cur.execute(
+                    """
+                    select r.rate
+                    from shipping_rates r
+                    where r.shipping_vendor_id = %s
+                      and r.shipping_method_id = %s
+                      and r.region_id = %s
+                      and r.org_id = %s
+                      and r.is_active
+                      and r.effective_from <= current_date
+                    order by r.effective_from desc
+                    limit 1
+                    """,
+                    (
+                        pairing["vendor_id"],
+                        pairing["method_id"],
+                        region_id,
+                        g.user["org_id"],
+                    ),
+                )
+                rate_row = cur.fetchone()
+                if rate_row is None:
+                    return {
+                        "error": "No shipping rate is maintained for that "
+                        "method, vendor and region"
+                    }, 400
+
+                box_cost = float(rate_row["rate"])
+                total_cost += box_cost
+
+                for item in box["items"]:
+                    order_item = order_items.get(item["order_item_id"])
+                    if order_item is None:
+                        return {
+                            "error": "A box names an order line that does not "
+                            "belong to this order"
+                        }, 400
+
+                    remaining = int(order_item["quantity"]) - int(
+                        order_item["already_shipped"]
+                    )
+                    if item["quantity"] > remaining:
+                        return {
+                            "error": "A box ships more of an order line than "
+                            "the order has left"
+                        }, 400
+
+                box_rows.append((box, box_cost))
+
+            # A reshipment must point at a shipment of the same order.
+            if payload["reshipment_of_shipment_id"]:
+                cur.execute(
+                    """
+                    select id from shipments
+                    where id = %s and order_id = %s and org_id = %s
+                    """,
+                    (
+                        payload["reshipment_of_shipment_id"],
+                        order["id"],
+                        g.user["org_id"],
+                    ),
+                )
+                if cur.fetchone() is None:
+                    return {
+                        "error": "The original shipment was not found on this order"
+                    }, 400
+
+            cur.execute(
+                """
+                insert into shipments
+                    (org_id, order_id, carrier, tracking_number, status,
+                     estimated_delivery_date,
+                     destination_address_id, destination_address_line_1,
+                     destination_address_line_2, destination_city,
+                     destination_state, destination_postal_code,
+                     destination_region_id, shipping_cost,
+                     reshipment_of_shipment_id, created_by)
+                values (%s, %s, %s, %s, 'packed', %s,
+                        %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                returning id
+                """,
+                (
+                    g.user["org_id"],
+                    order["id"],
+                    payload["carrier"],
+                    payload["tracking_number"],
+                    payload["estimated_delivery_date"],
+                    order["address_id"],
+                    order["address_line_1"],
+                    order["address_line_2"],
+                    order["city"],
+                    order["state"],
+                    order["postal_code"],
+                    region_id,
+                    total_cost,
+                    payload["reshipment_of_shipment_id"],
+                    g.user["id"],
+                ),
+            )
+            shipment_id = cur.fetchone()["id"]
+
+            for box_number, (box, box_cost) in enumerate(box_rows, start=1):
+                cur.execute(
+                    """
+                    insert into shipment_boxes
+                        (shipment_id, box_number, shipping_method_id,
+                         shipping_vendor_id, shipping_cost, notes, created_by)
+                    values (%s, %s, %s, %s, %s, %s, %s)
+                    returning id
+                    """,
+                    (
+                        shipment_id,
+                        box_number,
+                        box["shipping_method_id"],
+                        box["shipping_vendor_id"],
+                        box_cost,
+                        box["notes"],
+                        g.user["id"],
+                    ),
+                )
+                box_id = cur.fetchone()["id"]
+                for item in box["items"]:
+                    cur.execute(
+                        """
+                        insert into shipment_box_items
+                            (shipment_box_id, order_item_id, quantity)
+                        values (%s, %s, %s)
+                        """,
+                        (box_id, item["order_item_id"], item["quantity"]),
+                    )
+
+            # The activity history starts with a row, so a shipment is never
+            # without a visible history (NB-004).
+            cur.execute(
+                """
+                insert into shipment_events
+                    (shipment_id, status, notes, created_by)
+                values (%s, 'packed', 'Shipment created', %s)
+                """,
+                (shipment_id, g.user["id"]),
+            )
+
+        return {"message": "Shipment created", "data": {"id": str(shipment_id)}}, 201
+
+    except pg_errors.UniqueViolation:
+        return {"error": "That tracking number is already in use"}, 409
+    except pg_errors.InvalidTextRepresentation:
+        return {"error": "Order not found"}, 404
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to create shipment")
+        return {"error": "Unable to create shipment"}, 502
+
+
+@app.put("/api/shipments/<shipment_id>")
+@login_required
+def update_shipment(shipment_id):
+    """Update a shipment's status and details.
+
+    An admin may apply any allowed transition. A member may only acknowledge
+    receipt or report a delay (DEC-002, DEC-022).
+    """
+    payload, error = shipment_logic.validate_update_payload(
+        request.get_json(silent=True) or {}
+    )
+    if error:
+        return {"error": error}, 400
+
+    try:
+        current = db.query(
+            """
+            select status from shipments where id = %s and org_id = %s
+            """,
+            (shipment_id, g.user["org_id"]),
+        )
+        if not current:
+            return {"error": "Shipment not found"}, 404
+
+        current_status = current[0]["status"]
+        role = g.user["role"]
+
+        # A member may acknowledge receipt or report a delay, and nothing
+        # else (DEC-002, DEC-022).
+        if role != "admin":
+            if set(payload) - {"status", "notes"}:
+                return {
+                    "error": "You do not have permission to perform this action"
+                }, 403
+            if "status" in payload:
+                if not shipment_logic.can_transition(
+                    current_status, payload["status"]
+                ):
+                    return {
+                        "error": "A shipment cannot move from "
+                        f"'{current_status}' to '{payload['status']}'. "
+                        "Allowed next: "
+                        f"{shipment_logic.describe_transitions(current_status)}"
+                    }, 400
+                if payload["status"] not in shipment_logic.MEMBER_SETTABLE_STATUSES:
+                    return {
+                        "error": "You do not have permission to perform this action"
+                    }, 403
+        elif "status" in payload and not shipment_logic.can_transition(
+            current_status, payload["status"]
+        ):
+            return {
+                "error": "A shipment cannot move from "
+                f"'{current_status}' to '{payload['status']}'. "
+                "Allowed next: "
+                f"{shipment_logic.describe_transitions(current_status)}"
+            }, 400
+
+        sets = []
+        params = []
+        for field in (
+            "tracking_number",
+            "carrier",
+            "estimated_delivery_date",
+        ):
+            if field in payload:
+                sets.append(f"{field} = %s")
+                params.append(payload[field])
+        if "status" in payload:
+            sets.append("status = %s::public.shipment_status")
+            params.append(payload["status"])
+
+        params.extend([shipment_id, g.user["org_id"]])
+
+        with db.transaction() as cur:
+            cur.execute(
+                f"""
+                update shipments
+                   set {", ".join(sets)}
+                 where id = %s and org_id = %s
+                returning id, status
+                """,
+                tuple(params),
+            )
+            updated = cur.fetchone()
+            if updated is None:
+                return {"error": "Shipment not found"}, 404
+
+            # Every change is an entry in the activity history (NB-004).
+            if "status" in payload:
+                cur.execute(
+                    """
+                    insert into shipment_events
+                        (shipment_id, status, notes, created_by)
+                    values (%s, %s::public.shipment_status, %s, %s)
+                    """,
+                    (
+                        shipment_id,
+                        payload["status"],
+                        payload.get("notes") or f"Status set to {payload['status']}",
+                        g.user["id"],
+                    ),
+                )
+
+        return {"message": "Shipment updated"}, 200
+
+    except pg_errors.UniqueViolation:
+        return {"error": "That tracking number is already in use"}, 409
+    except pg_errors.InvalidTextRepresentation:
+        return {"error": "Shipment not found"}, 404
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to update shipment")
+        return {"error": "Unable to update shipment"}, 502
+
+
+@app.post("/api/shipments/<shipment_id>/events")
+@login_required
+def add_shipment_event(shipment_id):
+    """Append an entry to a shipment's activity history (NB-004).
+
+    A member may append a note (an acknowledgement); an admin may record a
+    status event as well.
+    """
+    payload, error = shipment_logic.validate_event_payload(
+        request.get_json(silent=True) or {}
+    )
+    if error:
+        return {"error": error}, 400
+
+    role = g.user["role"]
+    if role != "admin" and payload["status"]:
+        return {
+            "error": "You do not have permission to perform this action"
+        }, 403
+
+    try:
+        exists = db.query(
+            "select id from shipments where id = %s and org_id = %s",
+            (shipment_id, g.user["org_id"]),
+        )
+        if not exists:
+            return {"error": "Shipment not found"}, 404
+
+        with db.transaction() as cur:
+            if payload["status"]:
+                cur.execute(
+                    """
+                    update shipments
+                       set status = %s::public.shipment_status
+                     where id = %s and org_id = %s
+                    """,
+                    (payload["status"], shipment_id, g.user["org_id"]),
+                )
+
+            cur.execute(
+                """
+                insert into shipment_events
+                    (shipment_id, status, location, notes, created_by)
+                values (
+                    %s,
+                    coalesce(%s::public.shipment_status,
+                             (select status from shipments where id = %s)),
+                    %s, %s, %s
+                )
+                returning id, status, location, notes, occurred_at, created_by
+                """,
+                (
+                    shipment_id,
+                    payload["status"],
+                    shipment_id,
+                    payload["location"],
+                    payload["notes"],
+                    g.user["id"],
+                ),
+            )
+            event = cur.fetchone()
+
+        return {
+            "message": "Event added",
+            "data": shipment_logic.serialize_event(event),
+        }, 201
+
+    except pg_errors.InvalidTextRepresentation:
+        return {"error": "Shipment not found"}, 404
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to add shipment event")
+        return {"error": "Unable to add shipment event"}, 502
+
+
+@app.post("/api/shipments/<shipment_id>/loss-damage")
+@login_required
+@require_role("admin")
+def record_loss_damage(shipment_id):
+    """Record a lost or damaged box and open a trouble ticket (SHP-008/009).
+
+    The ticket is the minimal slice C5 asks for: a stored trouble ticket
+    linked to the shipment, so the problem is not lost before the ticket
+    module formalizes its fields and lifecycle.
+    """
+    payload, error = shipment_logic.validate_loss_damage_payload(
+        request.get_json(silent=True) or {}
+    )
+    if error:
+        return {"error": error}, 400
+
+    try:
+        with db.transaction() as cur:
+            cur.execute(
+                """
+                select s.id, s.order_id, o.order_number, c.name as customer_name
+                from shipments s
+                join orders o on o.id = s.order_id
+                join customers c on c.id = o.customer_id
+                where s.id = %s and s.org_id = %s
+                """,
+                (shipment_id, g.user["org_id"]),
+            )
+            shipment = cur.fetchone()
+            if shipment is None:
+                return {"error": "Shipment not found"}, 404
+
+            # The vendor must belong to the caller's organization.
+            cur.execute(
+                """
+                select id, name from shipping_vendors
+                where id = %s and org_id = %s
+                """,
+                (payload["shipping_vendor_id"], g.user["org_id"]),
+            )
+            vendor = cur.fetchone()
+            if vendor is None:
+                return {"error": "Shipping vendor not found"}, 404
+
+            cur.execute(
+                """
+                insert into shipment_loss_damage
+                    (shipment_id, shipment_box_id, problem_type, description,
+                     shipping_vendor_id, cost, reported_by)
+                values (%s, %s, %s::public.shipment_loss_damage_type, %s,
+                        %s, %s, %s)
+                returning id, shipment_id, shipment_box_id, problem_type,
+                          description, shipping_vendor_id, cost, ticket_id,
+                          reported_at
+                """,
+                (
+                    shipment_id,
+                    payload["shipment_box_id"],
+                    payload["problem_type"],
+                    payload["description"],
+                    payload["shipping_vendor_id"],
+                    payload["cost"],
+                    g.user["id"],
+                ),
+            )
+            loss = cur.fetchone()
+
+            # SHP-009: notify Trouble Ticket Management for each lost or
+            # damaged shipment. One ticket per loss/damage record.
+            cur.execute(
+                """
+                insert into trouble_tickets
+                    (org_id, order_id, shipment_id, title, description,
+                     priority, status, created_by)
+                values (%s, %s, %s, %s, %s, 'medium', 'open', %s)
+                returning id, ticket_number
+                """,
+                (
+                    g.user["org_id"],
+                    shipment["order_id"],
+                    shipment_id,
+                    f"{payload['problem_type'].capitalize()} box on shipment "
+                    f"{shipment['order_number']}",
+                    f"{payload['description']} (vendor: {vendor['name']})",
+                    g.user["id"],
+                ),
+            )
+            ticket = cur.fetchone()
+
+            cur.execute(
+                """
+                update shipment_loss_damage
+                   set ticket_id = %s
+                 where id = %s
+                """,
+                (ticket["id"], loss["id"]),
+            )
+            loss["ticket_id"] = ticket["id"]
+
+        loss["shipping_vendor_name"] = vendor["name"]
+        loss["ticket_number"] = ticket["ticket_number"]
+
+        return {
+            "message": "Loss or damage recorded",
+            "data": shipment_logic.serialize_loss_damage(loss),
+        }, 201
+
+    except pg_errors.InvalidTextRepresentation:
+        return {"error": "Shipment not found"}, 404
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to record shipment loss or damage")
+        return {"error": "Unable to record shipment loss or damage"}, 502
+
+
+# ===========================================================================
+# Shipping catalogue (C4) — SHP-004/005/006
+# ===========================================================================
+
+# The columns each collection exposes, and the table it reads. regions is
+# global; the rest are scoped to the caller's organization.
+_CATALOGUE_SPEC = {
+    "regions": {
+        "table": "regions",
+        "alias": "",
+        "columns": "id, name, description, sort_order, is_active, "
+        "created_at, updated_at",
+        "region_name": "name as region_name",
+        "joins": "",
+        "order": "sort_order, name",
+        "org_scoped": False,
+    },
+    "methods": {
+        "table": "shipping_methods",
+        "alias": "m",
+        "columns": "m.id, m.name, m.shipping_type, m.region_id, m.description, "
+        "m.is_active, m.created_at, m.updated_at",
+        "region_name": "r.name as region_name",
+        "joins": "join regions r on r.id = m.region_id",
+        "order": "m.name",
+        "org_scoped": True,
+    },
+    "vendors": {
+        "table": "shipping_vendors",
+        "alias": "v",
+        "columns": "v.id, v.name, v.shipping_type, v.region_id, v.rating, "
+        "v.is_active, v.created_at, v.updated_at",
+        "region_name": "r.name as region_name",
+        "joins": "join regions r on r.id = v.region_id",
+        "order": "v.name",
+        "org_scoped": True,
+    },
+    "rates": {
+        "table": "shipping_rates",
+        "alias": "s",
+        "columns": "s.id, s.shipping_vendor_id, s.shipping_method_id, "
+        "s.region_id, s.rate, s.effective_from, s.is_active, "
+        "s.created_at, s.updated_at",
+        "region_name": "r.name as region_name",
+        "joins": "join regions r on r.id = s.region_id",
+        "order": "r.name, s.effective_from desc",
+        "org_scoped": True,
+    },
+}
+
+
+def _catalogue_scope(collection):
+    """The WHERE fragment and parameters that scope a catalogue read."""
+    spec = _CATALOGUE_SPEC[collection]
+    if not spec["org_scoped"]:
+        return "", ()
+    alias = f"{spec['alias']}." if spec["alias"] else ""
+    return f" where {alias}org_id = %s", (g.user["org_id"],)
+
+
+@app.get("/api/shipping/<collection>")
+@login_required
+def list_catalogue(collection):
+    """List a maintained shipping catalogue collection.
+
+    Every role may read; the org-scoped collections only ever show the
+    caller's own organization.
+    """
+    if collection not in _CATALOGUE_SPEC:
+        return {"error": "Unknown catalogue"}, 404
+
+    spec = _CATALOGUE_SPEC[collection]
+    scope, params = _catalogue_scope(collection)
+
+    try:
+        rows = db.query(
+            f"""
+            select {spec["columns"]}, {spec["region_name"]}
+            from {spec["table"]} {spec["alias"]}
+            {spec["joins"]}
+            {scope}
+            order by {spec["order"]}
+            """,
+            params,
+        )
+        data = [
+            shipment_logic.serialize_catalogue_row(collection, row) for row in rows
+        ]
+        return {"data": data}, 200
+
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to list %s", collection)
+        return {"error": f"Unable to list {collection}"}, 500
+
+
+@app.post("/api/shipping/<collection>")
+@login_required
+@require_role("admin")
+def create_catalogue_entry(collection):
+    """Add an entry to a maintained shipping catalogue."""
+    if collection not in _CATALOGUE_SPEC:
+        return {"error": "Unknown catalogue"}, 404
+
+    payload, error = shipment_logic.validate_catalogue_payload(
+        collection, request.get_json(silent=True) or {}
+    )
+    if error:
+        return {"error": error}, 400
+
+    spec = _CATALOGUE_SPEC[collection]
+
+    try:
+        with db.transaction() as cur:
+            if collection == "regions":
+                cur.execute(
+                    """
+                    insert into regions (name, description, sort_order, is_active,
+                                         created_by)
+                    values (%s, %s,
+                            coalesce((select max(sort_order) + 1 from regions), 0),
+                            %s, %s)
+                    returning id, name, description, sort_order, is_active,
+                              created_at, updated_at
+                    """,
+                    (
+                        payload["name"],
+                        payload["description"],
+                        payload["is_active"],
+                        g.user["id"],
+                    ),
+                )
+            elif collection == "methods":
+                cur.execute(
+                    """
+                    insert into shipping_methods
+                        (org_id, region_id, name, shipping_type, description,
+                         is_active, created_by)
+                    values (%s, %s, %s, %s, %s, %s, %s)
+                    returning id, name, shipping_type, region_id, description,
+                              is_active, created_at, updated_at
+                    """,
+                    (
+                        g.user["org_id"],
+                        payload["region_id"],
+                        payload["name"],
+                        payload["shipping_type"],
+                        payload["description"],
+                        payload["is_active"],
+                        g.user["id"],
+                    ),
+                )
+            elif collection == "vendors":
+                cur.execute(
+                    """
+                    insert into shipping_vendors
+                        (org_id, region_id, name, shipping_type, rating,
+                         is_active, created_by)
+                    values (%s, %s, %s, %s, %s::public.vendor_rating, %s, %s)
+                    returning id, name, shipping_type, region_id, rating,
+                              is_active, created_at, updated_at
+                    """,
+                    (
+                        g.user["org_id"],
+                        payload["region_id"],
+                        payload["name"],
+                        payload["shipping_type"],
+                        payload["rating"],
+                        payload["is_active"],
+                        g.user["id"],
+                    ),
+                )
+            else:
+                cur.execute(
+                    """
+                    insert into shipping_rates
+                        (org_id, shipping_vendor_id, shipping_method_id, region_id,
+                         rate, effective_from, is_active, created_by)
+                    values (%s, %s, %s, %s, %s,
+                            coalesce(%s::date, current_date), %s, %s)
+                    returning id, shipping_vendor_id, shipping_method_id, region_id,
+                              rate, effective_from, is_active, created_at,
+                              updated_at
+                    """,
+                    (
+                        g.user["org_id"],
+                        payload["shipping_vendor_id"],
+                        payload["shipping_method_id"],
+                        payload["region_id"],
+                        payload["rate"],
+                        payload["effective_from"],
+                        payload["is_active"],
+                        g.user["id"],
+                    ),
+                )
+            row = cur.fetchone()
+
+        return {
+            "message": "Entry created",
+            "data": shipment_logic.serialize_catalogue_row(collection, row),
+        }, 201
+
+    except pg_errors.UniqueViolation:
+        return {"error": f"A {collection[:-1]} with that name already exists"}, 409
+    except pg_errors.ForeignKeyViolation:
+        return {"error": "That region or shipping entry does not exist"}, 404
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to create %s entry", collection)
+        return {"error": f"Unable to create {collection[:-1]}"}, 502
+
+
+@app.put("/api/shipping/<collection>/<entry_id>")
+@login_required
+@require_role("admin")
+def update_catalogue_entry(collection, entry_id):
+    """Update a maintained shipping catalogue entry."""
+    if collection not in _CATALOGUE_SPEC:
+        return {"error": "Unknown catalogue"}, 404
+
+    payload, error = shipment_logic.validate_catalogue_payload(
+        collection, request.get_json(silent=True) or {}
+    )
+    if error:
+        return {"error": error}, 400
+
+    try:
+        with db.transaction() as cur:
+            if collection == "regions":
+                cur.execute(
+                    """
+                    update regions
+                       set name = %s, description = %s, is_active = %s
+                     where id = %s
+                    returning id, name, description, sort_order, is_active,
+                              created_at, updated_at
+                    """,
+                    (
+                        payload["name"],
+                        payload["description"],
+                        payload["is_active"],
+                        entry_id,
+                    ),
+                )
+            elif collection == "methods":
+                cur.execute(
+                    """
+                    update shipping_methods
+                       set name = %s, shipping_type = %s, region_id = %s,
+                           description = %s, is_active = %s
+                     where id = %s and org_id = %s
+                    returning id, name, shipping_type, region_id, description,
+                              is_active, created_at, updated_at
+                    """,
+                    (
+                        payload["name"],
+                        payload["shipping_type"],
+                        payload["region_id"],
+                        payload["description"],
+                        payload["is_active"],
+                        entry_id,
+                        g.user["org_id"],
+                    ),
+                )
+            elif collection == "vendors":
+                cur.execute(
+                    """
+                    update shipping_vendors
+                       set name = %s, shipping_type = %s, region_id = %s,
+                           rating = %s::public.vendor_rating, is_active = %s
+                     where id = %s and org_id = %s
+                    returning id, name, shipping_type, region_id, rating,
+                              is_active, created_at, updated_at
+                    """,
+                    (
+                        payload["name"],
+                        payload["shipping_type"],
+                        payload["region_id"],
+                        payload["rating"],
+                        payload["is_active"],
+                        entry_id,
+                        g.user["org_id"],
+                    ),
+                )
+            else:
+                cur.execute(
+                    """
+                    update shipping_rates
+                       set shipping_vendor_id = %s, shipping_method_id = %s,
+                           region_id = %s, rate = %s,
+                           effective_from = coalesce(%s::date, current_date),
+                           is_active = %s
+                     where id = %s and org_id = %s
+                    returning id, shipping_vendor_id, shipping_method_id, region_id,
+                              rate, effective_from, is_active, created_at,
+                              updated_at
+                    """,
+                    (
+                        payload["shipping_vendor_id"],
+                        payload["shipping_method_id"],
+                        payload["region_id"],
+                        payload["rate"],
+                        payload["effective_from"],
+                        payload["is_active"],
+                        entry_id,
+                        g.user["org_id"],
+                    ),
+                )
+            row = cur.fetchone()
+
+        if row is None:
+            return {"error": "Entry not found"}, 404
+
+        return {
+            "message": "Entry updated",
+            "data": shipment_logic.serialize_catalogue_row(collection, row),
+        }, 200
+
+    except pg_errors.UniqueViolation:
+        return {"error": f"A {collection[:-1]} with that name already exists"}, 409
+    except pg_errors.ForeignKeyViolation:
+        return {"error": "That region or shipping entry does not exist"}, 404
+    except pg_errors.InvalidTextRepresentation:
+        return {"error": "Entry not found"}, 404
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to update %s entry", collection)
+        return {"error": f"Unable to update {collection[:-1]}"}, 502
+
+
+@app.delete("/api/shipping/<collection>/<entry_id>")
+@login_required
+@require_role("admin")
+def delete_catalogue_entry(collection, entry_id):
+    """Remove an entry from a maintained shipping catalogue.
+
+    An entry that is referenced — a rate's method, a box's vendor — is kept
+    and reported as 409, so history is never orphaned.
+    """
+    if collection not in _CATALOGUE_SPEC:
+        return {"error": "Unknown catalogue"}, 404
+
+    spec = _CATALOGUE_SPEC[collection]
+    # The delete statement has no table alias, so the scope names the column
+    # directly rather than through the listing's alias.
+    scope_sql = "and org_id = %s" if spec["org_scoped"] else ""
+    scope_params = (g.user["org_id"],) if spec["org_scoped"] else ()
+
+    try:
+        rows = db.query(
+            f"""
+            delete from {spec["table"]}
+            where id = %s {scope_sql}
+            returning id
+            """,
+            (entry_id, *scope_params),
+        )
+        if not rows:
+            return {"error": "Entry not found"}, 404
+        return "", 204
+
+    except pg_errors.ForeignKeyViolation:
+        return {
+            "error": "That entry is in use and cannot be deleted. "
+            "Retire it instead by marking it inactive."
+        }, 409
+    except pg_errors.InvalidTextRepresentation:
+        return {"error": "Entry not found"}, 404
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to delete %s entry", collection)
+        return {"error": f"Unable to delete {collection[:-1]}"}, 502
+
+
+@app.get("/api/shipping/options")
+@login_required
+def shipping_options():
+    """The shipping options valid for a destination (SHP-004/005/006).
+
+    A method is offered when the caller's organization maintains an active
+    rate for it with an active vendor of the same shipping type, in the
+    destination region, effective today or earlier.
+    """
+    region_id = _text(request.args.get("region_id")) or None
+    customer_id = _text(request.args.get("customer_id")) or None
+
+    if region_id is None and customer_id:
+        try:
+            addresses = db.query(
+                """
+                select region_id from customer_addresses
+                where customer_id = %s and kind = 'shipping'
+                """,
+                (customer_id,),
+            )
+        except psycopg.OperationalError:
+            return {"error": "Database is unavailable"}, 503
+        if addresses and addresses[0]["region_id"]:
+            region_id = str(addresses[0]["region_id"])
+
+    try:
+        rows = db.query(
+            """
+            select r.id as rate_id, r.rate,
+                   m.id as method_id, m.name as method_name,
+                   m.shipping_type,
+                   v.id as vendor_id, v.name as vendor_name, v.rating,
+                   reg.name as region_name
+            from shipping_rates r
+            join shipping_methods m on m.id = r.shipping_method_id
+            join shipping_vendors v on v.id = r.shipping_vendor_id
+            join regions reg on reg.id = r.region_id
+            where r.org_id = %s
+              and r.is_active and m.is_active and v.is_active
+              and m.shipping_type = v.shipping_type
+              and r.effective_from <= current_date
+              and (%s::uuid is null or r.region_id = %s::uuid)
+            order by reg.name, m.name, v.name
+            """,
+            (g.user["org_id"], region_id, region_id),
+        )
+
+        data = [
+            {
+                "rate_id": str(row["rate_id"]),
+                "rate": float(row["rate"]),
+                "shipping_method_id": str(row["method_id"]),
+                "shipping_method_name": row["method_name"],
+                "shipping_type": row["shipping_type"],
+                "shipping_vendor_id": str(row["vendor_id"]),
+                "shipping_vendor_name": row["vendor_name"],
+                "vendor_rating": row["rating"],
+                "region_id": str(region_id) if region_id else None,
+                "region_name": row["region_name"],
+            }
+            for row in rows
+        ]
+        return {"data": data, "region_id": region_id}, 200
+
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to list shipping options")
+        return {"error": "Unable to list shipping options"}, 500
+
+
+# ===========================================================================
+# Shipment reports (C4) — SHP-012/013/014
+#
+# JSON endpoints now; the print and preview facility lands with C6, which
+# owns the shared printing facility.
+# ===========================================================================
+
+
+@app.get("/api/reports/shipments/ready-to-ship")
+@login_required
+def report_ready_to_ship():
+    """Active orders ready for shipment (SHP-012)."""
+    try:
+        rows = db.query(
+            """
+            select o.id, o.order_number, o.status,
+                   c.id as customer_id, c.name as customer_name,
+                   coalesce(
+                     (select sum(oi.line_total) from order_items oi
+                       where oi.order_id = o.id),
+                     0
+                   ) as order_total
+            from orders o
+            join customers c on c.id = o.customer_id
+            where o.org_id = %s
+              and o.status = 'ready_to_ship'
+              and not exists (
+                select 1 from shipments s where s.order_id = o.id
+              )
+            order by o.order_number
+            """,
+            (g.user["org_id"],),
+        )
+        return {
+            "data": [
+                {
+                    "order_id": str(row["id"]),
+                    "order_number": row["order_number"],
+                    "customer_name": row["customer_name"],
+                    "order_total": float(row["order_total"]),
+                }
+                for row in rows
+            ]
+        }, 200
+
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to build the ready-to-ship report")
+        return {"error": "Unable to build the ready-to-ship report"}, 500
+
+
+@app.get("/api/reports/shipments/shipped-not-delivered")
+@login_required
+def report_shipped_not_delivered():
+    """Active orders shipped but not yet delivered (SHP-013)."""
+    shipped_from = _text(request.args.get("shipped_from"))
+    shipped_to = _text(request.args.get("shipped_to"))
+
+    clauses = [
+        "s.org_id = %s",
+        "s.delivered_at is null",
+        "s.status in ('shipped', 'in_transit', 'delayed')",
+    ]
+    params = [g.user["org_id"]]
+
+    if shipped_from:
+        clauses.append("s.shipped_at >= %s")
+        params.append(shipped_from)
+    if shipped_to:
+        clauses.append("s.shipped_at <= %s")
+        params.append(shipped_to)
+
+    try:
+        rows = db.query(
+            f"""
+            select s.id, s.order_id, s.status, s.tracking_number, s.shipped_at,
+                   s.estimated_delivery_date,
+                   o.order_number, c.name as customer_name,
+                   s.destination_city, s.destination_state
+            from shipments s
+            join orders o on o.id = s.order_id
+            join customers c on c.id = o.customer_id
+            where {" and ".join(clauses)}
+            order by s.shipped_at nulls last, o.order_number
+            """,
+            tuple(params),
+        )
+        return {
+            "data": [
+                {
+                    "shipment_id": str(row["id"]),
+                    "order_id": str(row["order_id"]),
+                    "order_number": row["order_number"],
+                    "customer_name": row["customer_name"],
+                    "status": row["status"],
+                    "tracking_number": row["tracking_number"],
+                    "shipped_at": _iso(row["shipped_at"]),
+                    "estimated_delivery_date": shipment_logic.format_date(
+                        row["estimated_delivery_date"]
+                    ),
+                    "destination_city": row["destination_city"],
+                    "destination_state": row["destination_state"],
+                }
+                for row in rows
+            ]
+        }, 200
+
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to build the shipped-not-delivered report")
+        return {"error": "Unable to build the shipped-not-delivered report"}, 500
+
+
+@app.get("/api/reports/shipments/lost-damaged")
+@login_required
+def report_lost_damaged():
+    """Lost and damaged shipments during a period (SHP-014)."""
+    period_from = _text(request.args.get("from"))
+    period_to = _text(request.args.get("to"))
+
+    if period_from and period_to and period_from > period_to:
+        return {"error": "The start of the period must not be after its end"}, 400
+
+    clauses = ["s.org_id = %s"]
+    params = [g.user["org_id"]]
+
+    if period_from:
+        clauses.append("l.reported_at >= %s")
+        params.append(period_from)
+    if period_to:
+        clauses.append("l.reported_at <= %s")
+        params.append(period_to)
+
+    try:
+        rows = db.query(
+            f"""
+            select l.id, l.problem_type, l.description, l.cost, l.reported_at,
+                   l.shipment_id, v.name as vendor_name,
+                   o.order_number, c.name as customer_name
+            from shipment_loss_damage l
+            join shipments s on s.id = l.shipment_id
+            join shipping_vendors v on v.id = l.shipping_vendor_id
+            join orders o on o.id = s.order_id
+            join customers c on c.id = o.customer_id
+            where {" and ".join(clauses)}
+            order by l.reported_at desc
+            """,
+            tuple(params),
+        )
+
+        totals = {"lost": 0.0, "damaged": 0.0}
+        counts = {"lost": 0, "damaged": 0}
+        for row in rows:
+            totals[row["problem_type"]] += float(row["cost"] or 0)
+            counts[row["problem_type"]] += 1
+
+        return {
+            "data": [
+                {
+                    "id": str(row["id"]),
+                    "shipment_id": str(row["shipment_id"]),
+                    "order_number": row["order_number"],
+                    "customer_name": row["customer_name"],
+                    "problem_type": row["problem_type"],
+                    "description": row["description"],
+                    "vendor_name": row["vendor_name"],
+                    "cost": float(row["cost"] or 0),
+                    "reported_at": _iso(row["reported_at"]),
+                }
+                for row in rows
+            ],
+            "summary": {
+                "counts": counts,
+                "total_cost": totals,
+                "grand_total": totals["lost"] + totals["damaged"],
+            },
+        }, 200
+
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to build the lost-damaged report")
+        return {"error": "Unable to build the lost-damaged report"}, 500
+
+
+@app.get("/api/orders")
+@login_required
+def list_orders():
+    """List the caller's organization's orders with their lines.
+
+    This is a narrow enabler for the shipment create form, which needs to
+    pick an order and the lines it may ship. Order entry — creating orders,
+    reservations, totals and status changes — is C3's, and is not here.
+    """
+    try:
+        rows = db.query(
+            """
+            select o.id, o.order_number, o.status,
+                   c.id as customer_id, c.name as customer_name
+            from orders o
+            join customers c on c.id = o.customer_id
+            where o.org_id = %s
+            order by o.order_number desc
+            """,
+            (g.user["org_id"],),
+        )
+        items = db.query(
+            """
+            select oi.id, oi.order_id, oi.quantity, oi.unit_price,
+                   i.id as inventory_item_id, i.name as item_name,
+                   i.sku
+            from order_items oi
+            join orders o on o.id = oi.order_id
+            join inventory_items i on i.id = oi.inventory_item_id
+            where o.org_id = %s
+            """,
+            (g.user["org_id"],),
+        )
+
+        by_order = {}
+        for item in items:
+            by_order.setdefault(str(item["order_id"]), []).append(item)
+
+        data = []
+        for row in rows:
+            data.append(
+                {
+                    "id": str(row["id"]),
+                    "order_number": row["order_number"],
+                    "status": row["status"],
+                    "customer_id": str(row["customer_id"]),
+                    "customer_name": row["customer_name"],
+                    "items": [
+                        {
+                            "id": str(item["id"]),
+                            "inventory_item_id": str(item["inventory_item_id"]),
+                            "name": item["item_name"],
+                            "sku": item["sku"],
+                            "quantity": item["quantity"],
+                            "unit_price": float(item["unit_price"]),
+                        }
+                        for item in by_order.get(str(row["id"]), [])
+                    ],
+                }
+            )
+
+        return {"data": data}, 200
+
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to list orders")
+        return {"error": "Unable to list orders"}, 500
 
 
 if __name__ == "__main__":
