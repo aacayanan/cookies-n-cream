@@ -2163,7 +2163,7 @@ def shipping_options():
                    m.id as method_id, m.name as method_name,
                    m.shipping_type,
                    v.id as vendor_id, v.name as vendor_name, v.rating,
-                   reg.name as region_name
+                   reg.id as region_id, reg.name as region_name
             from shipping_rates r
             join shipping_methods m on m.id = r.shipping_method_id
             join shipping_vendors v on v.id = r.shipping_vendor_id
@@ -2188,7 +2188,7 @@ def shipping_options():
                 "shipping_vendor_id": str(row["vendor_id"]),
                 "shipping_vendor_name": row["vendor_name"],
                 "vendor_rating": row["rating"],
-                "region_id": str(region_id) if region_id else None,
+                "region_id": str(row["region_id"]),
                 "region_name": row["region_name"],
             }
             for row in rows

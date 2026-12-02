@@ -348,6 +348,7 @@ def test_shipping_options_offer_the_maintained_rates(client, auth, fake_db):
             "vendor_id": "vendor-1",
             "vendor_name": "Polar Parcel",
             "rating": "preferred",
+            "region_id": "region-1",
             "region_name": "Pacific Northwest",
         }
     ]
