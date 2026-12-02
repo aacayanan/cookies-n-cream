@@ -142,6 +142,49 @@ Notes:
 - Manual fallback without Docker: run the schema against any Postgres with
   `psql "$DATABASE_URL" -f backend/db/init/01_schema.sql`.
 
+### Schema changes and migrations
+
+The schema is a set of SQL files under `backend/db/init/`, applied in
+filename order when the compose `db` service first starts on an empty volume.
+`01_schema.sql` is the baseline; later changes are added as new forward
+migrations with a paired rollback in `backend/db/down/`.
+
+The init hook only fires on an **empty** volume, so applying a migration to
+an existing database is a manual step:
+
+```bash
+docker compose exec -T db psql -U ice_track -d ice_track -v ON_ERROR_STOP=1 -f - \
+  < backend/db/init/02_20261202_c1_schema_expansion.sql
+```
+
+Rolling back:
+
+```bash
+docker compose exec -T db psql -U ice_track -d ice_track -v ON_ERROR_STOP=1 -f - \
+  < backend/db/down/02_20261202_c1_schema_expansion.down.sql
+```
+
+Resetting the database from scratch (drops all data, then re-applies every
+migration and re-seeds the admin account):
+
+```bash
+docker compose down -v
+docker compose up -d db
+docker compose exec backend python db/seed_dev.py
+```
+
+Verifying the schema against a real Postgres — the harness creates and drops
+its own scratch database, so the development database is untouched:
+
+```bash
+bash backend/db/verify/verify_c1_schema.sh
+```
+
+`backend/db/init/README.md` has the full convention, including the rules the
+inventory tables depend on (never write `inventory_items.quantity_on_hand`
+directly — call `apply_inventory_movement()` so the movement ledger and the
+counter stay in step).
+
 When the database is unreachable, the API returns:
 
 ```json

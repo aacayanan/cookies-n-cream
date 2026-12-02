@@ -168,7 +168,7 @@ Select one method discussed in class:
 | 1.2    | Design             | Create dashboard, navigation, and main screen designs                      | Matthew             | Week 1        | 5 days   | 1.1            | 1.4          |       x        | Completed       |
 | 1.3    | Technical setup    | Configure React, Flask, Supabase, GitHub Workspace, and local envrionments | Tony / Nico         | Week 1        | 5 days   | 1.1            | 1.4          |       x        | Completed       |
 | 1.4    | Core development   | Implement navigation, login, user roles, and dashboard                     | Aaron / Tony        | Week 2        | 5 days   | 1.2, 1.3       | 1.5          |                | In progress     |
-| 1.5    | Core workflow      | Implement customer creation, order entry, and inventory checking           | Tony / Nico         | Week 3        | 7 days   | 1.4            | 1.6          |                | Not started     |
+| 1.5    | Core workflow      | Implement customer creation, order entry, and inventory checking           | Tony / Nico         | Week 3        | 7 days   | 1.4            | 1.6          |                | In progress     |
 | 1.6    | Tracking ffeatures | Implement shipping tracking, activity logs, and trouble tickets            | Alex / Tony         | Week 4        | 7 days   | 1.5            | 1.7          |                | Not started     |
 | 1.7    | Testing            | Create and execute test cases, fix defects, and verify requirements        | Patricia            | Week 5        | 5 days   | 1.6            | 1.8          |                | In progress     |
 | 1.8    | Finalization       | Complete documentation, final corrections, and demonstration preparation   | Aaron / All members | Week 6        | 5 days   | 1.7            | None         |                | Not started     |
@@ -184,7 +184,7 @@ Select one method discussed in class:
 | Measure       |                           Planned |                     Actual to date | Variance | Notes                                                                                        |
 | ------------- | --------------------------------: | ---------------------------------: | -------: | -------------------------------------------------------------------------------------------- |
 | Software size |            Approximately 8900 LOC |                   Not measured yet |      N/A | Initial estimate from the software size section                                              |
-| Labor hours   | To be tracked by each team member |                   Not recorded yet |      N/A | Team should being recording hours per sprint                                                 |
+| Labor hours   | To be tracked by each team member |                          43 hours |      N/A | Tracked in §11 Team Timesheets; as of 12/02/26                                                          |
 | Schedule      |     Six week development schedule | Planning and setup are in progress |      TBD | Frontend and backend setup, requirements, testing, design, database tasks have been assigned |
 
 ---
@@ -197,14 +197,14 @@ Select one method discussed in class:
 | WBS ID / Task                               | Team member or role      | Estimated hours | Actual hours | Remaining hours | Notes                                                                           |
 | ------------------------------------------- | ------------------------ | --------------: | -----------: | --------------: | ------------------------------------------------------------------------------- |
 | 1.1 Scope, requirements, and user flow      | Aaron / Alex             |              20 |            1 |              19 | Includes project scope and requirements organization                            |
-| 1.2 Screen and dashboard design             | Matthew — Design Manager |              20 |            3 |              17 | Includes dashboard, navigation, and main-screen designs                         |
-| 1.3 Technical and repository setup          | Tony / Nico / Marcos     |              40 |            10 |              30 | Includes React, Flask, Supabase, GitHub Workspace, and configuration management |
-| 1.4 Login, roles, navigation, and dashboard | Aaron / Tony             |              45 |            13 |              32 | Initial frontend and backend integration; B1 RBAC + invitation flow (12/01/26)  |
-| 1.5 Customer, order, and inventory features | Tony / Nico              |              50 |            0 |              50 | Includes customer records, order entry, and inventory checking                  |
+| 1.2 Screen and dashboard design             | Matthew / Nico            |              20 |            2 |              18 | Includes dashboard, navigation, and main-screen designs                         |
+| 1.3 Technical and repository setup          | Tony / Nico / Marcos / Aaron |          40 |           11 |              29 | Includes React, Flask, Supabase, GitHub Workspace, and configuration management |
+| 1.4 Login, roles, navigation, and dashboard | Aaron / Tony             |              45 |           15 |              30 | Initial frontend and backend integration; B1 RBAC + invitation flow (12/01/26)  |
+| 1.5 Customer, order, and inventory features | Tony / Nico / Aaron      |              50 |            2 |              48 | Includes customer records, order entry, and inventory checking; C1 schema foundations (12/02/26) |
 | 1.6 Shipment tracking and trouble tickets   | Alex / Tony              |              40 |            4 |              36 | Includes activity logs and issue tracking                                       |
-| 1.7 Test planning and execution             | Patricia — Test Manager  |              35 |            4 |              31 | Includes test cases, requirements coverage, and defect testing                  |
+| 1.7 Test planning and execution             | Patricia / Aaron         |              35 |            8 |              27 | Includes test cases, requirements coverage, and defect testing                  |
 | 1.8 Documentation and final demonstration   | Aaron / All members      |              30 |            0 |              30 | Includes project documentation and presentation preparation                     |
-| **Total**                                   |                          |         **280** |       **37** |         **243** | Actuals rolled up from §11 Team Timesheets as of 12/01/26                       |
+| **Total**                                   |                          |         **280** |       **43** |         **237** | Actuals rolled up from §11 Team Timesheets as of 12/02/26                        |
 
 ---
 
@@ -341,7 +341,10 @@ The requirements are organized around the main ICE TRACK workflow and can be all
 
 [database-erd.pdf](https://github.com/user-attachments/files/34155091/database-erd.pdf)
 
-**Source:** `backend/db/init/01_schema.sql` — ported 12/01/26 from `supabase/migrations/20261024000000_initial_schema.sql` (original authored by Marcos Munez, commit `491aada`, 10/25/26). The schema defines **12 tables** (the original 8 plus `users`, `sessions`, `organizations`, and `invitations` — the latter two added by ticket B1) and **5 enums** (`user_role`, `order_status`, `shipment_status`, `ticket_priority`, `ticket_status`), auto-applied by the Compose `db` service on first start.
+**Source:** `backend/db/init/` — `01_schema.sql` (ported 12/01/26 from `supabase/migrations/20261024000000_initial_schema.sql`, original authored by Marcos Munez, commit `491aada`, 10/25/26) plus `02_20261202_c1_schema_expansion.sql` (ticket C1, 12/02/26). The schema defines **17 tables** (the original 8 plus `users`, `sessions`, `organizations`, `invitations`, `customer_addresses`, `product_flavors`, `container_sizes`, `planned_receipts`, and `inventory_movements`) and **10 enums** (`user_role`, `order_status`, `shipment_status`, `ticket_priority`, `ticket_status`, `customer_status`, `customer_address_kind`, `inventory_movement_type`, `inventory_disposition`, `planned_receipt_status`), auto-applied by the Compose `db` service on first start in filename order.
+
+> [!note]
+> **Migration convention (DEC-019, 12/02/26).** `01_schema.sql` is the baseline and is not edited by later tickets. Each schema change is a forward migration `backend/db/init/<NN>_<YYYYMMDD>_<slug>.sql` with a paired rollback in `backend/db/down/` — rollbacks live outside `backend/db/init/` because the Postgres image runs every top-level `*.sql` there on a fresh volume. There is no migration runner and no version table; applying to an existing volume is a documented manual step, and `backend/db/verify/verify_c1_schema.sh` verifies the chain against a scratch database.
 
 **Design notes:**
 
@@ -349,11 +352,17 @@ The requirements are organized around the main ICE TRACK workflow and can be all
 - **(New 12/01/26, B1 — invitations)** `invitations` stores single-use links: the token is stored as a SHA-256 hash (`token_hash` unique), `expires_at` is 7 days out (DEC-003), and `accepted_at is null` means pending. Acceptance runs in one transaction (user + profile with the invited role/org + `accepted_at` update guarded by `accepted_at is null`, making concurrent double-accept fail cleanly).
 - **(Updated 12/01/26)** Credentials live in the team-owned `users` table (bcrypt password hashes, unique email); the application-facing `profiles` table extends it 1:1 and holds the app role (`admin`/`member`), `org_id`, and `is_active`. Account creation happens only via invitation acceptance or the dev seed — both insert the user and profile rows in one transaction.
 - **(New 12/01/26)** `sessions` stores one row per backend-issued opaque token (`token` text PK, `user_id` FK cascade, `expires_at`, `revoked_at`, `last_seen_at`). Logout marks the row revoked — revocation is durable across backend restarts; `login_required` resolves a Bearer token with one local join (no external auth service).
-- A `set_updated_at` trigger maintains `updated_at` on the seven mutable tables; `shipment_events` is append-only and has no `updated_at`.
+- A `set_updated_at` trigger maintains `updated_at` on the twelve mutable tables; `shipment_events` and `inventory_movements` are append-only and have no `updated_at`.
 - `order_items.line_total` is a generated column (`quantity * unit_price`); unique constraints enforce one line per item per order and unique SKUs/tracking numbers.
 - Referential rules: deleting an order cascades to its items and shipments; items referenced by orders and inventory referenced by order lines are `restrict`; `created_by`/`assigned_to` are `set null` so history survives user deletion.
-- 14 indexes cover foreign keys and workflow columns (`status`, `category`, `assigned_to`), plus `shipment_events(shipment_id, occurred_at desc)` for shipment timelines.
+- 38 indexes cover foreign keys and workflow columns (`status`, `category`, `assigned_to`), plus `shipment_events(shipment_id, occurred_at desc)` for shipment timelines and `inventory_movements(inventory_item_id, occurred_at desc)` for stock timelines.
 - Row-level security was **dropped in the migration (12/01/26)**: with Supabase/PostgREST gone, the Flask backend is the only database client and connects as the table owner, so RLS would be inert. Access control is enforced in the API layer — `login_required` loads the profile per request and `require_role` gates admin-only endpoints (implemented in B1, 12/01/26, per the DEC-002 revision). The old "RLS enabled, no policies" posture applied only to the Supabase-hosted deployment.
+- **(New 12/02/26, C1 — customers)** `customers.status` is a `customer_status` enum (`preferred`/`ok`/`shaky`, default `ok` — ORD-002, ORD-012). Shipping and billing addresses moved into a new `customer_addresses` child table with a `kind` discriminator and `unique (customer_id, kind)`; the old single address block was backfilled as the shipping address and dropped. `customers.name` stays free text so hyphenated names are stored verbatim (GEN-013, UT-026).
+- **(New 12/02/26, C1 — products)** `product_flavors` and `container_sizes` are global, administrator-maintained reference lists (`is_active` retires a value, `sort_order` orders the list); `inventory_items` gained `flavor_id` and `container_size_id`. No `cases`, unit-conversion or price-basis column was added — DEC-006 is still open.
+- **(New 12/02/26, C1 — inventory availability)** `inventory_items` gained `quantity_committed` (counter) and `quantity_available` (generated as `quantity_on_hand - quantity_committed`, so it cannot drift). Committed stock may not exceed on-hand; relaxing that for backorders is DEC-008.
+- **(New 12/02/26, C1 — inventory ledger)** `inventory_movements` is an append-only history of every stock change: `movement_type` (`receipt`/`shipment`/`adjustment`), a signed `quantity_delta`, a `disposition` (`shipped`/`defective`/`spoilage`), the `order_id` a shipped disposition belongs to, `occurred_at`, and `created_by` (INV-006/007/008, GEN-006). `quantity_on_hand` is only ever changed by `apply_inventory_movement()`, which moves the counter and appends the ledger row in one transaction; `receive_planned_receipt()` performs the planned-to-actual conversion (INV-005) and refuses to convert a receipt twice. Retiring a product from the catalogue is `is_active = false` plus `deactivated_at`/`deactivated_by`.
+- **(New 12/02/26, C1 — planned receipts)** `planned_receipts` holds the receipt schedule (`expected_date`, `expected_quantity`, `status`), and flips to `received` with a recorded `received_quantity` and `received_at` when converted. The shortage ETA ORD-009 asks for is `min(expected_date)` over the planned receipts for an item.
+- **(New 12/02/26, C1 — scoping)** The new inventory tables are global, like `inventory_items`: they describe the supplier's stock pool, not one organization's records. `inventory_movements.order_id` crosses that boundary deliberately, so the API layer scopes it — a member sees only movements with no order, or whose order belongs to the caller's org. `customer_addresses` scopes through its parent `customers` row.
 
 #### Database Dictionary
 
@@ -378,11 +387,7 @@ The requirements are organized around the main ICE TRACK workflow and can be all
 | customers | name | text | NOT NULL, non-blank check | ☐ | | ☐ | Customer/company name |
 | customers | email | text | | ☐ | | ☐ | Contact email |
 | customers | phone | text | | ☐ | | ☐ | Contact phone |
-| customers | address_line_1 | text | | ☐ | | ☐ | Street address line 1 |
-| customers | address_line_2 | text | | ☐ | | ☐ | Street address line 2 |
-| customers | city | text | | ☐ | | ☐ | City |
-| customers | state | text | | ☐ | | ☐ | State/province |
-| customers | postal_code | text | | ☐ | | ☐ | ZIP/postal code |
+| customers | status | customer_status | NOT NULL, default `ok` | ☐ | | ☑ | Status: preferred / ok / shaky (ORD-002) |
 | customers | notes | text | | ☐ | | ☐ | Free-form notes |
 | customers | created_by | uuid | on delete set null | ☐ | profiles(id) | ☑ | Profile that created the record |
 | customers | created_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Record creation time |
@@ -392,10 +397,16 @@ The requirements are organized around the main ICE TRACK workflow and can be all
 | inventory_items | name | text | NOT NULL, non-blank check | ☐ | | ☐ | Item name |
 | inventory_items | description | text | | ☐ | | ☐ | Item description |
 | inventory_items | category | text | | ☐ | | ☑ | Item category, used for filtering |
-| inventory_items | quantity_on_hand | integer | NOT NULL, default 0, ≥ 0 | ☐ | | ☐ | Units currently in stock |
+| inventory_items | quantity_on_hand | integer | NOT NULL, default 0, ≥ 0 | ☐ | | ☐ | Units physically in stock; changed only via `apply_inventory_movement()` |
+| inventory_items | quantity_committed | integer | NOT NULL, default 0, ≥ 0, ≤ on-hand | ☐ | | ☐ | Units present but committed to unfilled orders (INV-002) |
+| inventory_items | quantity_available | integer | generated always as (`quantity_on_hand - quantity_committed`) stored | ☐ | | ☐ | Units free to sell; derived, so it cannot drift |
 | inventory_items | reorder_level | integer | NOT NULL, default 0, ≥ 0 | ☐ | | ☐ | Threshold for reorder alerts |
 | inventory_items | unit_price | numeric(12,2) | NOT NULL, default 0, ≥ 0 | ☐ | | ☐ | Price per unit |
+| inventory_items | flavor_id | uuid | NOT NULL, on delete restrict | ☐ | product_flavors(id) | ☑ | Flavor this product is sold as (INV-001) |
+| inventory_items | container_size_id | uuid | NOT NULL, on delete restrict | ☐ | container_sizes(id) | ☑ | Container/package size of this product (INV-001) |
 | inventory_items | is_active | boolean | NOT NULL, default true | ☐ | | ☐ | Inactive items are hidden |
+| inventory_items | deactivated_at | timestamptz | | ☐ | | ☐ | When the product was retired from the catalogue |
+| inventory_items | deactivated_by | uuid | on delete set null | ☐ | profiles(id) | ☐ | Who retired the product |
 | inventory_items | created_by | uuid | on delete set null | ☐ | profiles(id) | ☑ | Profile that created the record |
 | inventory_items | created_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Record creation time |
 | inventory_items | updated_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Last update, maintained by trigger |
@@ -459,6 +470,55 @@ The requirements are organized around the main ICE TRACK workflow and can be all
 | invitations | accepted_at | timestamptz | | ☐ | | ☐ | When used; null = still pending |
 | invitations | invited_by | uuid | on delete set null | ☐ | profiles(id) | ☐ | Admin who issued the invitation |
 | invitations | created_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Record creation time |
+| customer_addresses | id | uuid | NOT NULL, default `gen_random_uuid()` | ☑ | | ☐ | Address identifier |
+| customer_addresses | customer_id | uuid | NOT NULL, cascade delete | ☐ | customers(id) | ☑ | Customer this address belongs to |
+| customer_addresses | kind | customer_address_kind | NOT NULL | ☐ | | ☑ | Shipping or billing; unique with customer_id |
+| customer_addresses | address_line_1 | text | NOT NULL, non-blank check | ☐ | | ☐ | Street address line 1 |
+| customer_addresses | address_line_2 | text | | ☐ | | ☐ | Street address line 2 |
+| customer_addresses | city | text | | ☐ | | ☐ | City |
+| customer_addresses | state | text | | ☐ | | ☐ | State/province |
+| customer_addresses | postal_code | text | | ☐ | | ☐ | ZIP/postal code |
+| customer_addresses | created_by | uuid | on delete set null | ☐ | profiles(id) | ☑ | Profile that recorded the address |
+| customer_addresses | created_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Record creation time |
+| customer_addresses | updated_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Last update, maintained by trigger |
+| product_flavors | id | uuid | NOT NULL, default `gen_random_uuid()` | ☑ | | ☐ | Flavor identifier |
+| product_flavors | name | text | NOT NULL, unique, non-blank check | ☐ | | ☑ | Flavor name, maintained by an administrator |
+| product_flavors | description | text | | ☐ | | ☐ | Free-form description |
+| product_flavors | sort_order | integer | NOT NULL, default 0 | ☐ | | ☐ | Display order in the maintained list |
+| product_flavors | is_active | boolean | NOT NULL, default true | ☐ | | ☐ | Inactive values are retired but not deleted |
+| product_flavors | created_by | uuid | on delete set null | ☐ | profiles(id) | ☑ | Profile that added the value |
+| product_flavors | created_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Record creation time |
+| product_flavors | updated_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Last update, maintained by trigger |
+| container_sizes | id | uuid | NOT NULL, default `gen_random_uuid()` | ☑ | | ☐ | Container size identifier |
+| container_sizes | name | text | NOT NULL, unique, non-blank check | ☐ | | ☑ | Container/package size, maintained by an administrator |
+| container_sizes | description | text | | ☐ | | ☐ | Free-form description |
+| container_sizes | sort_order | integer | NOT NULL, default 0 | ☐ | | ☐ | Display order in the maintained list |
+| container_sizes | is_active | boolean | NOT NULL, default true | ☐ | | ☐ | Inactive values are retired but not deleted |
+| container_sizes | created_by | uuid | on delete set null | ☐ | profiles(id) | ☑ | Profile that added the value |
+| container_sizes | created_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Record creation time |
+| container_sizes | updated_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Last update, maintained by trigger |
+| planned_receipts | id | uuid | NOT NULL, default `gen_random_uuid()` | ☑ | | ☐ | Planned receipt identifier |
+| planned_receipts | inventory_item_id | uuid | NOT NULL, on delete restrict | ☐ | inventory_items(id) | ☑ | Item the receipt is for |
+| planned_receipts | expected_date | date | NOT NULL | ☐ | | ☑ | Date the stock is expected to arrive (INV-003) |
+| planned_receipts | expected_quantity | integer | NOT NULL, > 0 | ☐ | | ☐ | Units expected |
+| planned_receipts | received_quantity | integer | | ☐ | | ☐ | Units actually received; null until converted |
+| planned_receipts | status | planned_receipt_status | NOT NULL, default `planned` | ☐ | | ☑ | Planned, received or cancelled |
+| planned_receipts | received_at | timestamptz | | ☐ | | ☐ | When the receipt was converted to actual stock |
+| planned_receipts | notes | text | | ☐ | | ☐ | Free-form notes |
+| planned_receipts | created_by | uuid | on delete set null | ☐ | profiles(id) | ☑ | Profile that scheduled the receipt |
+| planned_receipts | created_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Record creation time |
+| planned_receipts | updated_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Last update, maintained by trigger |
+| inventory_movements | id | uuid | NOT NULL, default `gen_random_uuid()` | ☑ | | ☐ | Movement identifier |
+| inventory_movements | inventory_item_id | uuid | NOT NULL, on delete restrict | ☐ | inventory_items(id) | ☑ | Item whose stock changed |
+| inventory_movements | movement_type | inventory_movement_type | NOT NULL | ☐ | | ☑ | Receipt, shipment or adjustment |
+| inventory_movements | quantity_delta | integer | NOT NULL, ≠ 0 | ☐ | | ☐ | Signed change in stock; sign follows the movement type |
+| inventory_movements | disposition | inventory_disposition | | ☐ | | ☐ | Shipped, defective or spoilage — why the stock left |
+| inventory_movements | order_id | uuid | on delete restrict | ☐ | orders(id) | ☑ | Order a shipped disposition belongs to |
+| inventory_movements | planned_receipt_id | uuid | on delete set null | ☐ | planned_receipts(id) | ☑ | Planned receipt this movement converted |
+| inventory_movements | notes | text | | ☐ | | ☐ | Free-form notes |
+| inventory_movements | occurred_at | timestamptz | NOT NULL, default now() | ☐ | | ☑ | When the movement happened (GEN-006) |
+| inventory_movements | created_by | uuid | on delete set null | ☐ | profiles(id) | ☑ | Profile that made the change (GEN-006) |
+| inventory_movements | created_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Record creation time |
 
 #### Relationships
 
@@ -481,6 +541,13 @@ The requirements are organized around the main ICE TRACK workflow and can be all
 | shipments | shipment_events | 1:N | shipment_events.shipment_id → shipments(id) | Append-only progress history per shipment |
 | orders | trouble_tickets | 1:N | trouble_tickets.order_id → orders(id) | Tickets may reference an order; reference cleared if order deleted |
 | shipments | trouble_tickets | 1:N | trouble_tickets.shipment_id → shipments(id) | Tickets may reference a shipment; reference cleared if shipment deleted |
+| customers | customer_addresses | 1:1 | customer_addresses.customer_id → customers(id) on delete cascade | One shipping and one billing address per customer (ORD-002) |
+| product_flavors | inventory_items | 1:N | inventory_items.flavor_id → product_flavors(id) on delete restrict | Products are sold under a maintained flavor |
+| container_sizes | inventory_items | 1:N | inventory_items.container_size_id → container_sizes(id) on delete restrict | Products come in a maintained container/package size |
+| inventory_items | planned_receipts | 1:N | planned_receipts.inventory_item_id → inventory_items(id) on delete restrict | The receipt schedule, per item |
+| inventory_items | inventory_movements | 1:N | inventory_movements.inventory_item_id → inventory_items(id) on delete restrict | Append-only stock history; deletion restricted while history exists |
+| planned_receipts | inventory_movements | 1:N | inventory_movements.planned_receipt_id → planned_receipts(id) on delete set null | Links the receipt movement to the schedule row it converted |
+| orders | inventory_movements | 1:N | inventory_movements.order_id → orders(id) on delete restrict | A shipped disposition names its order; deletion restricted so the history survives |
 
 ### 7.c. Requirements-to-Architecture Mapping
 
@@ -590,10 +657,10 @@ Route pattern: validate input → query via the `db` seam → JSON response with
 
 ### 8.b. Unit Test Plan
 
-Test suite: `backend/tests/` (pytest) — `test_login.py`, `test_signup.py`, `test_inventory.py`, `test_logout.py`, `test_idle_timeout.py`, `test_rbac.py`, `test_invitations.py`. Run with `cd backend && source env/bin/activate && python -m pytest tests/ -v`. The database seam is monkeypatched (`fake_db` fixture in `conftest.py` — a SQL-keyword router returning canned rows, with an `auth` fixture factory for admin/member callers), so no `.env` or live database is required. The frontend has a small vitest suite (`cd frontend && npm test`) covering the pure session helpers with fake timers.
+Test suite: `backend/tests/` (pytest) — `test_login.py`, `test_signup.py`, `test_inventory.py`, `test_logout.py`, `test_idle_timeout.py`, `test_rbac.py`, `test_invitations.py`, `test_c1_schema.py`. Run with `cd backend && source env/bin/activate && python -m pytest tests/ -v`. The database seam is monkeypatched (`fake_db` fixture in `conftest.py` — a SQL-keyword router returning canned rows, with an `auth` fixture factory for admin/member callers), so no `.env` or live database is required. The one exception is `test_c1_schema.py` (added 12/02/26 with ticket C1): it applies the schema migrations against a **real** Postgres and is therefore skipped unless `TEST_DATABASE_URL` points at a throwaway database — the default run is offline and stays green. It is the pytest front end to the same assertions documented as IT-007–IT-012 in §8.e. The frontend has a small vitest suite (`cd frontend && npm test`) covering the pure session helpers with fake timers.
 
 > [!note] Implemented vs. planned
-> **UT-001–UT-011** (health/login) and **UT-033–UT-041** (signup) are implemented and passing as of build `c568b28` — 32 pytest cases (the validation rows are parametrized), executed 10/29/26. **UT-042–UT-047** (data-endpoint authentication, the inventory read, and CORS) are implemented and passing as of build `61f872e` — 45 pytest cases, executed 11/22/26. **Update 12/01/26:** the Supabase→local-Postgres migration rewrote the suite against the new DB seam — **55 pytest cases** now pass offline. Message changes ripple through older rows: 503 is now "Database is unavailable" (UT-010/UT-040/UT-045), the 403 unconfirmed-email case is removed (UT-033 — no email confirmation exists locally), signup no longer has an auto-sign-in fallback (UT-037 — the session is issued in the same transaction), and the session payload drops `refresh_token`. Logout and idle-timeout coverage (UT-012/UT-013/UT-015 territory) is now implemented and passing (`test_logout.py`, `test_idle_timeout.py` — controllable-clock tests), plus frontend vitest coverage for `isExpired`/`isIdle`. **Update 12/01/26 (B1):** **UT-016–UT-023** (role checks and the invitation lifecycle) are now implemented and passing (`test_rbac.py`, `test_invitations.py`) — **71 pytest cases** pass offline. Signup is retired per DEC-003, so `test_signup.py` was rewritten as a 410-retirement test (UT-034–UT-041 are superseded — no account is ever created through that route). **UT-024–UT-032** (customers, orders) remain planned for endpoints not built yet — added by Patricia Alfonso in commit `0cf6f9c`, 10/28/26.
+> **UT-001–UT-011** (health/login) and **UT-033–UT-041** (signup) are implemented and passing as of build `c568b28` — 32 pytest cases (the validation rows are parametrized), executed 10/29/26. **UT-042–UT-047** (data-endpoint authentication, the inventory read, and CORS) are implemented and passing as of build `61f872e` — 45 pytest cases, executed 11/22/26. **Update 12/01/26:** the Supabase→local-Postgres migration rewrote the suite against the new DB seam — **55 pytest cases** now pass offline. Message changes ripple through older rows: 503 is now "Database is unavailable" (UT-010/UT-040/UT-045), the 403 unconfirmed-email case is removed (UT-033 — no email confirmation exists locally), signup no longer has an auto-sign-in fallback (UT-037 — the session is issued in the same transaction), and the session payload drops `refresh_token`. Logout and idle-timeout coverage (UT-012/UT-013/UT-015 territory) is now implemented and passing (`test_logout.py`, `test_idle_timeout.py` — controllable-clock tests), plus frontend vitest coverage for `isExpired`/`isIdle`. **Update 12/01/26 (B1):** **UT-016–UT-023** (role checks and the invitation lifecycle) are now implemented and passing (`test_rbac.py`, `test_invitations.py`) — **71 pytest cases** pass offline. Signup is retired per DEC-003, so `test_signup.py` was rewritten as a 410-retirement test (UT-034–UT-041 are superseded — no account is ever created through that route). **UT-024–UT-032** (customers, orders) remain planned for endpoints not built yet — added by Patricia Alfonso in commit `0cf6f9c`, 10/28/26. **Update 12/02/26 (C1):** `test_c1_schema.py` adds the schema-migration check — it applies the baseline migration, the C1 forward migration and the C1 rollback against a real Postgres and runs the SQL assertions in `backend/db/verify/`. It is the one module that is **not** offline: it is skipped unless `TEST_DATABASE_URL` points at a throwaway database, so the default run stays **71 passed / 1 skipped**. The same checks are documented as IT-007–IT-012 in §8.e, because they exercise the real schema rather than the mocked seam.
 
 | Test ID | Unit/component | Objective | Setup / data | Procedure | Expected result | Requirement(s) |
 |---|---|---|---|---|---|---|
@@ -652,7 +719,7 @@ Test suite: `backend/tests/` (pytest) — `test_login.py`, `test_signup.py`, `te
 
 ### 8.d. Unit Test / Retest Results
 
-Executed 10/29/26 against build `c568b28` with `python -m pytest tests/ -v`: **32 passed** (0.16s). Rows UT-012–UT-032 are not executed — those endpoints are not implemented yet. Re-executed 11/22/26 against build `61f872e`: **45 passed** (0 failed) — the original 32 still pass, plus the new UT-042–UT-047 authentication/CORS cases. Re-executed 12/01/26 after the local-Postgres migration: **55 passed** — the suite was rewritten against the `db` seam (older result rows below reflect the Supabase-era messages and are superseded where noted in §8.b). Re-executed 12/01/26 after B1 (RBAC + invitation flow): **71 passed** (0 failed, ~2s, fully offline) — UT-016–UT-023 now covered by `test_rbac.py` and `test_invitations.py`, plus the signup 410-retirement test and updated login/inventory/logout/idle fixtures for the per-request profile check.
+Executed 10/29/26 against build `c568b28` with `python -m pytest tests/ -v`: **32 passed** (0.16s). Rows UT-012–UT-032 are not executed — those endpoints are not implemented yet. Re-executed 11/22/26 against build `61f872e`: **45 passed** (0 failed) — the original 32 still pass, plus the new UT-042–UT-047 authentication/CORS cases. Re-executed 12/01/26 after the local-Postgres migration: **55 passed** — the suite was rewritten against the `db` seam (older result rows below reflect the Supabase-era messages and are superseded where noted in §8.b). Re-executed 12/01/26 after B1 (RBAC + invitation flow): **71 passed** (0 failed, ~2s, fully offline) — UT-016–UT-023 now covered by `test_rbac.py` and `test_invitations.py`, plus the signup 410-retirement test and updated login/inventory/logout/idle fixtures for the per-request profile check. Re-executed 12/02/26 after C1 (schema expansion): **71 passed, 1 skipped** (0 failed, ~2s, still fully offline) — no existing case changed, because the migration does not alter any column the current routes read; the one skipped module is `test_c1_schema.py`, which needs a real Postgres and is documented as IT-007–IT-012 in §8.e/§8.g. Run separately with `TEST_DATABASE_URL` set, that module reports **1 passed**.
 
 | Test ID | Build/version | Execution date | Tester | Actual result | Pass/fail | Defect ID | Retest result |
 |---|---|---|---|---|:---:|---|---|
@@ -703,8 +770,14 @@ Unlike the unit tests in 8.b (DB seam mocked, single endpoint in isolation), int
 | IT-004 | React signup page ↔ Flask API ↔ Supabase | Complete signup flow creates the account and auto-signs in | Both servers running; unique test email | Open `/signup`, fill all fields, submit; then repeat with the same email | First run: 201 → session stored → lands on `/dashboard` without a separate login. Repeat: 409 surfaced as "An account with that email already exists" | REQ-001, REQ-011 |
 | IT-005 | Flask API ↔ Postgres (schema) | Inventory endpoint reads the real database schema | Seeded rows in `inventory_items` | `GET /api/inventory` | 200 with the seeded rows. **Expected to fail today** — endpoint queries `Inventory` but the table is `inventory_items` (risk R-005); passing this test is the exit criterion for that fix | REQ-007 |
 | IT-006 | React route guard ↔ Flask API authentication | Unauthenticated access is rejected at both layers | Cleared localStorage (no session) | Visit `/dashboard` directly; then call a data API endpoint with no token | Frontend immediately redirects to `/login`; API returns 401 with a JSON error. **API half is blocked** until JWT validation lands (risk R-002) — the frontend half runs today | REQ-002, REQ-003, REQ-011 |
+| IT-007 | SQL migrations ↔ Postgres (schema) | The C1 forward migration applies cleanly on top of the baseline migration | Empty scratch database `ice_track_c1_test`; `backend/db/init/01_schema.sql` then `02_20261202_c1_schema_expansion.sql` | `bash backend/db/verify/verify_c1_schema.sh` (step 2) | The baseline applies with no error, then the C1 migration applies with no error; 17 tables and 10 enums exist afterwards | REQ-011 |
+| IT-008 | SQL ↔ Postgres (schema) | A customer holds distinct shipping and billing addresses and a preferred/OK/shaky status | Seeded org, profile, customer with one shipping and one billing address row | harness step 3 (`c1_assertions.sql`) | The customer round-trips with distinct addresses and `status='preferred'`; a hyphenated name is stored verbatim; `'vip'` is rejected by the enum; a second shipping address is rejected | REQ-005 |
+| IT-009 | SQL ↔ Postgres (schema) | An inventory change records which user made it and when, and preserves the history of removals | Seeded flavor, container size, and an item whose opening balance is added as a receipt movement | harness step 3 | The ledger row carries the actor, the timestamp, the signed delta and the disposition; on-hand drops by 3 and equals `sum(quantity_delta)`; deactivating the item keeps the ledger row | REQ-007 |
+| IT-010 | SQL ↔ Postgres (schema) | Available stock is distinguishable from stock committed to unfilled orders | The same item, with `quantity_committed` set | harness step 3 | `quantity_available` equals on-hand minus committed; committing more than on-hand raises a check violation; the conditional-update pattern C3 reserves stock with refuses a reservation when nothing is available | REQ-006, REQ-007 |
+| IT-011 | SQL ↔ Postgres (schema) | A planned receipt has an expected date and can be converted to actual stock | A planned receipt of 12 units against the same item | harness step 3 | A receipt without an expected date is rejected; conversion flips the status to `received`, records the received quantity and time, adds the stock, and writes a linked receipt movement; a second conversion raises | REQ-007 |
+| IT-012 | SQL migrations ↔ Postgres (schema) | The rollback restores the baseline schema, and the migration re-applies over it | The migrated scratch database | harness steps 4–5 | The rollback drops the five new tables, the five new enums, both functions and every new column, and restores `customers.address_line_1`; the baseline assertions pass; the forward migration re-applies cleanly over the rolled-back database and the assertions pass again | REQ-011 |
 
-**Sequencing:** IT-001 → IT-002 establish the backend against the test instance; IT-003 → IT-004 add the UI layer on top; IT-005 and IT-006 are independent checks that gate the inventory fix (R-005) and API authentication work (R-002) respectively.
+**Sequencing:** IT-001 → IT-002 establish the backend against the test instance; IT-003 → IT-004 add the UI layer on top; IT-005 and IT-006 are independent checks that gate the inventory fix (R-005) and API authentication work (R-002) respectively. **IT-007–IT-012** (added 12/02/26 with ticket C1) are independent of the rest: they exercise the schema directly against a scratch database in the Compose `db` container and need neither the backend nor the frontend running.
 
 ### 8.f. Integration Test Review Notes *(Optional)*
 
@@ -712,6 +785,7 @@ Unlike the unit tests in 8.b (DB seam mocked, single endpoint in isolation), int
 - Both planned-to-fail tests failed for the *right* reasons: IT-005 reproduced the `Inventory` / `inventory_items` mismatch (PGRST205), and IT-006's API probe showed a data endpoint accepting requests with no token at all — R-002 is a confirmed live gap, not a hypothetical one.
 - Environment notes for the next tester: use `supabase start` from `config.toml` and point a **throwaway** `.env` at `localhost:54321`; never run these against the hosted project (that is what caused R-009). On this machine port 5000 on the host is claimed by macOS AirPlay, so run the test backend on an alternate port (5050 worked); Vite binds IPv6-only, so Playwright should target `localhost`, not `127.0.0.1`. **Update 12/01/26:** with Supabase removed (DEC-005), the environment is now `docker compose up -d db` + `DATABASE_URL=postgresql://ice_track:ice_track_dev@localhost:5432/ice_track`; the AirPlay port-5000 note still applies (5001 worked for the migration's end-to-end checks).
 - Retest scope after fixes: IT-005 (single endpoint, minutes), IT-006 API half (once JWT validation lands, assert 401 JSON on tokenless calls), and rerun IT-001/IT-002 after any migration changes.
+- **Environment notes for IT-007–IT-012 (12/02/26):** run `bash backend/db/verify/verify_c1_schema.sh` from the repo root with `docker compose up -d db` already running. The harness creates and drops its own scratch database (`ice_track_c1_test`) inside the `db` container and never touches the development database; it refuses to drop any database whose name does not match `^ice_track_.*_test$`. **No `psql` on the host is required** — every script is piped into the container's `psql` over stdin, so the check works on a machine with only Docker installed. For the pytest front end (`backend/tests/test_c1_schema.py`), create the scratch database first and export `TEST_DATABASE_URL`; without it the module is skipped. The AirPlay port-5000 note from above still applies if you drive the API from the host — reach the backend from inside the Compose network (`http://backend:5000`) instead of `127.0.0.1:5000`.
 
 ### 8.g. Integration Test / Retest Results
 
@@ -725,6 +799,19 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 | IT-004 | c568b28 | 10/29/26 | Aaron | Signup form → 201 → auto sign-in landed on `/dashboard` with session stored, no separate login; repeated same email → 409 surfaced as "An account with that email already exists", stayed on `/signup` with no session | Pass |  |  |
 | IT-005 | c568b28 | 10/29/26 | Aaron | Precheck: `inventory_items` table reachable on the local instance. `GET /api/inventory` → **500** `Could not find the table 'public.Inventory' in the schema cache (PGRST205)` — predicted failure reproduced | **Fail (expected)** | R-005 | Fix merged (`61f872e`, 11/22/26): query renamed to `inventory_items`, unit-tested — live retest against the test database pending |
 | IT-006 | c568b28 | 10/29/26 | Aaron | Frontend half: direct `/dashboard` visit with cleared localStorage → immediate redirect to `/login`. API half: data endpoint called with no token was **not rejected with 401** (responded 500 via the R-005 table bug) — no authentication is enforced, confirming R-002 rather than being blocked by it | Frontend: Pass / API: **Fail** | R-002 | JWT verification merged (`61f872e`, 11/22/26): tokenless calls are now 401 in unit tests — live retest of both halves pending |
+
+**Second execution 12/02/26** for ticket C1, tester Aaron, against the local Compose `db` container: `bash backend/db/verify/verify_c1_schema.sh`. The harness applied the baseline migration and the C1 forward migration to the scratch database `ice_track_c1_test`, ran the acceptance assertions, applied the C1 rollback, checked the baseline was restored, then re-applied the migration and re-ran the assertions. **IT-007–IT-012 all passed.** The same assertions were also run through pytest (`backend/tests/test_c1_schema.py`) with `TEST_DATABASE_URL` pointing at a throwaway database: **1 passed**. The default offline suite was re-run in the same session: **71 passed, 1 skipped** (the skip is the schema test). The migration was then applied to the development database and the live API checked: `GET /api/health` → 200 `{"status":"ok"}`, and `GET /api/inventory` with a real bearer token → 200 `{"data":[]}` against the migrated table.
+
+| Test ID | Build/version | Execution date | Tester | Actual result | Pass/fail | Defect ID | Retest result |
+|---|---|---|---|---|:---:|---|---|
+| IT-007 | C1 (`feature/c1-schema-expansion`) | 12/02/26 | Aaron | Baseline applied to `ice_track_c1_test` with no error; the C1 migration then applied with no error; 17 tables and 10 enums present afterwards — as expected | Pass | — | — |
+| IT-008 | C1 (`feature/c1-schema-expansion`) | 12/02/26 | Aaron | Customer stored with `status='preferred'` and distinct shipping/billing addresses; the name `Mary-Jane Smith-Lee` stored verbatim; `'vip'` rejected with `invalid_text_representation`; a second shipping address rejected with `unique_violation` — as expected | Pass | — | — |
+| IT-009 | C1 (`feature/c1-schema-expansion`) | 12/02/26 | Aaron | Ledger row written with `created_by`, `occurred_at`, `quantity_delta=-3`, `disposition='defective'`; on-hand 10 → 7 and equal to `sum(quantity_delta)`; the row survives deactivating the item — as expected | Pass | — | — |
+| IT-010 | C1 (`feature/c1-schema-expansion`) | 12/02/26 | Aaron | `quantity_available` = 3 for on-hand 7 / committed 4; committing 99 raised `check_violation`; a reservation of the last 3 units succeeded and the next one updated 0 rows — as expected | Pass | — | — |
+| IT-011 | C1 (`feature/c1-schema-expansion`) | 12/02/26 | Aaron | Receipt without `expected_date` rejected with `not_null_violation`; conversion set status `received`, `received_quantity=12`, `received_at`, on-hand 7 → 19, and wrote a linked `receipt` movement; a second conversion raised `check_violation` — as expected | Pass | — | — |
+| IT-012 | C1 (`feature/c1-schema-expansion`) | 12/02/26 | Aaron | Rollback removed the five new tables, the five new enums, both functions and every new column, and restored `customers.address_line_1`; the baseline assertions passed; the forward migration re-applied over the rolled-back database and the assertions passed again — as expected | Pass | — | — |
+
+**Two defects the harness caught during development**, both fixed before the ticket was closed: an opening balance written directly to `inventory_items.quantity_on_hand` left the ledger and the counter disagreeing (the opening balance has to be a `receipt` movement), and the deactivation check was written in the direction "inactive implies a deactivation timestamp", which made the rollback-then-re-apply round trip fail.
 
 ---
 
@@ -819,21 +906,25 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 
 #### Test Tool Design
 
-- **Tool name:**
-- **Purpose:**
-- **Design:**
-- **Inputs/outputs:**
-- **Implementation environment:**
+- **Tool name:** ICE TRACK Schema Verification Harness — `backend/db/verify/verify_c1_schema.sh`
+- **Purpose:** Prove that a schema migration applies cleanly on top of the baseline, that the structures the class requirements need actually exist and behave, and that the paired rollback restores the previous schema — without touching the development database and without a Postgres client or a database on the host.
+- **Design:** A shell driver plus two SQL assertion files. The driver creates a throwaway database inside the existing Compose `db` container (`ice_track_c1_test`), applies `backend/db/init/*.sql` in order, runs `c1_assertions.sql`, applies the rollback from `backend/db/down/`, runs `c1_rollback_assertions.sql`, then re-applies the forward migration and re-runs the assertions to prove the round trip. The assertions are plain `DO` blocks that `raise exception` with the acceptance criterion named in the message, so a failure is self-describing and the files also run by hand under `psql` with no framework. The script refuses to drop any database whose name does not match `^ice_track_.*_test$`.
+- **Inputs/outputs:** Input — the SQL files under `backend/db/init/` and `backend/db/down/`, plus the two assertion files under `backend/db/verify/`. Output — a pass/fail line per acceptance criterion and a non-zero exit on the first failure; the scratch database is always dropped on exit.
+- **Implementation environment:** Docker Compose (`postgres:17-alpine`). Every script is piped into the container's `psql` over stdin with `ON_ERROR_STOP=1`, so no host `psql` is needed. The same assertions are reachable from pytest via `backend/tests/test_c1_schema.py`, skipped unless `TEST_DATABASE_URL` points at a throwaway database.
 
 #### Test Tool Design Review / Inspection Notes *(Optional)*
 
-- 
+- Designed during ticket C1 (12/02/26) after the requirements audit found no way to verify a schema migration at all: the pytest suite is fully offline by design and the repository had no test database, no SQL test harness and no CI. Kept deliberately dependency-free — shell and SQL only — so a reviewer can run it on a machine with just Docker installed.
+- Design decision worth recording: the tool creates its own scratch database rather than running against the development one, so the check is safe to run at any time and cannot destroy dev data.
+- Design decision worth recording: the down-migration lives in `backend/db/down/`, outside the directory the Postgres image executes automatically, so a rollback can never be applied by accident on a fresh volume.
 
 #### Test Tool Testing Results
 
 | Tool test ID | Objective | Expected result | Actual result | Pass/fail | Notes |
 |---|---|---|---|---|---|
-| TT-001 |  |  |  |  |  |
+| TT-001 | The harness detects real defects rather than passing silently | A defect in the migration surfaces as a named assertion failure and a non-zero exit | Two genuine defects were caught this way during development and fixed before the ticket closed: an opening balance written directly to `inventory_items.quantity_on_hand` left the ledger and the counter disagreeing, and the deactivation check was written in the direction "inactive implies a deactivation timestamp", which made the rollback-then-re-apply round trip fail | Pass | — |
+| TT-002 | The harness never touches the development database | Only the scratch database is created, used and dropped | Confirmed — the script connects only to `ice_track_c1_test` and refuses to drop any name that does not match `^ice_track_.*_test$`; the trap drops it on exit whether the run passed or failed | Pass | — |
+| TT-003 | The harness runs without a Postgres client on the host | The check completes on a machine with only Docker installed | Confirmed — scripts are piped into the container's `psql` over stdin; the host has no `psql` installed and the run still passed | Pass | — |
 
 ### 10.d. Test Results Report
 
@@ -879,6 +970,7 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 | 09/22 | Aaron | 1.3 | Worked on Docker setup | 1 | GitHub Dockerfiles |
 | 09/24 | Nico | 1.3 | Researched Supabase and database requirements | 1 | Database research/schema |
 | 09/24 | Tony | 1.3 | Worked on the React and Flask application setup | 1 | GitHub repository/application setup |
+| 09/23–10/20 | Patricia | 1.7 | Test case development and requirements coverage — hours reported in the team timesheet; activity not itemized individually | 2 | Test-case document/code |
 | 10/21 | Tony | 1.4 | Cleaned up project setup/README and added the initial login page | 2 | GitHub commit `075b11a` — `Login.jsx`, `app.py`, `README.md` |
 | 10/24 | Tony | 1.4 | Connected the login flow to Supabase authentication (frontend ↔ Flask ↔ GoTrue) | 2 | GitHub commit `c296296` — `app.py`, `Login.jsx` |
 | 10/25 | Tony | 1.3 | Authored the initial Supabase database schema: 8 tables, 5 enums, triggers, indexes, and RLS | 3 | GitHub commit `491aada` — `supabase/migrations/20261024000000_initial_schema.sql`, `config.toml` |
@@ -889,21 +981,23 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 | 10/29 | Aaron | 1.4 | Integrated Supabase auth in Flask: pre-confirmed admin signup (no email verification) with session serialization and login error mapping | 2 | GitHub commits — `app.py`, `.env.example` |
 | 10/29 | Aaron | 1.7 | Added and ran pytest coverage for the signup and login endpoints (32 tests passing) | 1 | `backend/tests/` — signup/login test cases |
 | 10/29 | Nico | 1.2 | Designed the UML Component Architecture diagram illustrating the application's major components, interfaces, and relationships | 1 | UML Component Architecture diagram |
+| 10/29 | Patricia | 1.7 | Corrected her entry in the project timesheet and continued test-plan work against the §8.b coverage rows — hours reported in the team timesheet | 2 | GitHub commit `59b7e41` — `Project_Notebook.md` §11, §8.b |
 | 12/01 | Aaron | 1.3 / 1.4 | Migrated the backend off Supabase onto locally-hosted Postgres (self-managed bcrypt auth, session tokens, psycopg data layer, Docker Compose db service, schema port, test-suite rewrite, PRs #24/#25) and implemented the A2 session lifecycle (idle timeout, server-side logout, cross-tab sync, countdown badge); updated README, CLAUDE.md, DECISIONS.md, and this notebook | 3 | GitHub commits `1d7dde1`, `fc4d421`, `4abe807`, `3199cc2` — PRs #24, #25 |
 | 12/01 | Aaron | 1.4 | Implemented ticket B1 — role-based access control: org-based DEC-002 revision (organizations/invitations tables, org_id tenancy), per-request profile checks in `login_required` with deny-by-default 403s, `require_role` decorator, invitation flow replacing signup (410, hashed single-use tokens, accept endpoint, dev seed), frontend role-aware UI (`/accept-invite`, admin Invitations page, hidden nav), and the RBAC/invitation pytest coverage (71 passing); verified end-to-end in Docker; updated CLAUDE.md, DECISIONS.md, README, and this notebook | 3 | GitHub — PR (B1: feature/b1-rbac-orgs) |
-| **Total** | | | | **37** | |
+| 12/02 | Aaron | 1.5 | Implemented ticket C1 — schema expansion: customer status and separate shipping/billing addresses, admin-maintained flavor and container-size reference lists, available-vs-committed stock, the append-only inventory movement ledger with dispositions, and the planned-receipts schedule; established the forward-migration/rollback convention, built the DB-backed migration verification harness, and recorded the model in DEC-018/019 and §7.b | 2 | GitHub PR #31 — `backend/db/init/02_20261202_c1_schema_expansion.sql`, `backend/db/down/`, `backend/db/verify/` |
+| **Total** | | | | **43** | |
 
 ## Hours by Team Member
 
 | Team member | Current period | Cumulative hours |
 |---|---:|---:|
-| Aaron Cayanan | 13 | 17 |
+| Aaron Cayanan | 15 | 19 |
 | Marcos Munez | 7 | 8 |
 | Patricia Alfonso | 4 | 7 |
 | Matthew Guiao | 0 | 1 |
 | Alex Ivaniuk | 3 | 4 |
 | Nicolas Reyasbautista | 1 | 4 |
-| **Total** | **26** | **37** |
+| **Total** | **30** | **43** |
 
 
 ---

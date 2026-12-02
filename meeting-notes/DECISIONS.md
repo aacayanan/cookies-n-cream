@@ -183,6 +183,141 @@ setting no longer affects onboarding).
 
 ---
 
+## DEC-018 — C1 data model: customer addresses, product references, inventory ledger
+
+**Status:** Approved · **Date:** 2026-12-02 · **Approver:** aacayanan (with Claude Code planning session)
+
+**Decision:**
+
+- **Customer status** is a `customer_status` enum with the class values
+  `preferred`, `ok`, `shaky` (ORD-002), stored lowercase to match every other
+  enum in the schema; `frontend/src/lib/format.js` already carries the
+  `ok → "OK"` display override. The column **defaults to `ok`**, not the
+  enum's first value: under ORD-012 `preferred` has no order-size limit, so
+  defaulting to it would silently grant unlimited order value, and `shaky`
+  would penalise every new customer. (`ticket_priority` already sets a
+  non-first default in this schema, so this is consistent style.)
+- **Shipping and billing addresses live in a `customer_addresses` child
+  table** with a `kind` discriminator (`shipping` / `billing`) and
+  `unique (customer_id, kind)` — one of each per customer, and room for more
+  addresses later. The customers table's single generic address block is
+  backfilled as the shipping address and then dropped. This mirrors the
+  frontend's nested `shippingAddress` / `billingAddress` objects and keeps
+  the distinction explicit rather than by convention.
+- **Hyphenated names need no schema change** (GEN-013). `customers.name` is
+  free text and stores `"Mary-Jane Smith-Lee"` verbatim (notebook UT-026,
+  "name stored unchanged"). No first/middle/last split is added — splitting
+  would risk mangling hyphenated components — and no restrictive character
+  check is added, since it could reject hyphenated or accented names. The
+  requirement is enforced at the API layer in C2.
+- **Flavors and container sizes are two global reference tables**,
+  `product_flavors` and `container_sizes`, with `is_active` and `sort_order`
+  so an administrator can maintain them (ORD-004) and retire a value without
+  deleting it. `inventory_items` gains `flavor_id` and `container_size_id`.
+  **No `cases` column, no unit-conversion column, no price-basis column and
+  no `unique (flavor_id, container_size_id)` constraint** — DEC-006 is still
+  open, and adding them would cement an undecided design.
+- **Available versus committed stock** is a `quantity_committed` counter on
+  `inventory_items` plus a stored generated `quantity_available` column
+  (`quantity_on_hand - quantity_committed`), so available stock can never
+  drift from the two counters. A counter rather than a derived sum, because
+  C3's atomic reservation needs a lockable single-row predicate. Committed
+  stock may not exceed on-hand; relaxing that for backorders is DEC-008,
+  deliberately left undecided.
+- **Every stock change is an `inventory_movements` row** — append-only, with
+  the actor (`created_by`), the business time (`occurred_at`), a signed
+  `quantity_delta` and a `disposition` (`shipped` / `defective` /
+  `spoilage`). `movement_type` says what the operation was (`receipt` /
+  `shipment` / `adjustment`); `disposition` says why the stock left; there is
+  no redundancy between them. A `shipped` disposition requires an
+  `order_id`, and that foreign key is `on delete restrict` so the
+  "SHIPPED with order number" history cannot be deleted out from under
+  itself.
+- **`quantity_on_hand` is only ever changed by
+  `apply_inventory_movement()`**, which adjusts the counter and appends the
+  ledger row in one transaction; an opening balance is a receipt movement,
+  not a direct write. `receive_planned_receipt()` performs the INV-005
+  planned-to-actual conversion and refuses to convert a receipt twice.
+  Removing stock is a movement; retiring a product from the catalogue is
+  `is_active = false` plus `deactivated_at` / `deactivated_by`. Both keep
+  their history.
+- **Planned receipts** (`planned_receipts`) carry an `expected_date` and an
+  `expected_quantity`, and flip to `received` with a recorded
+  `received_quantity` and `received_at` when converted. The shortage ETA
+  ORD-009 asks for is `min(expected_date)` over the planned receipts for an
+  item.
+- **The new inventory tables are global**, like `inventory_items`: they hold
+  the supplier's stock pool, not one organization's records. The DEC-002
+  revision makes inventory global supplier data — every authenticated user
+  can read it, and any organization's admin may write it.
+  `inventory_movements.order_id` deliberately crosses that boundary, so the
+  API layer must scope it: a member sees only movements with no order, or
+  whose order belongs to the caller's organization. `customer_addresses`
+  carries no `org_id` either, but it is not global — it scopes through its
+  parent `customers` row, like `order_items` and `shipment_events`.
+- **Deferred, not forgotten:** the order-side shipping-address snapshot
+  (C3, per GEN-030), the `inventory_reservations` table (C3, ORD-010),
+  defect/spoilage ticket generation (C5, INV-009), and disposition summary
+  reports (C6, INV-010). No ticket currently owns the inventory CRUD API and
+  screens (INV-004) — C1 makes them possible but does not deliver them.
+
+**Affected requirements:** REQ-005, REQ-006, REQ-007, ORD-002/003/004/009/012, INV-001/002/003/005/006/007/008, GEN-006/013/016.
+
+**Affected tickets:** C1 (schema), C2 (customers), C3 (orders, reservations, address snapshot), C5 (defect/spoilage tickets), C6 (disposition summaries).
+
+**Resulting acceptance criteria for C1:**
+- [ ] The forward migration applies cleanly on top of the baseline migration.
+- [ ] A customer holds distinct shipping and billing addresses and a `preferred` / `ok` / `shaky` status.
+- [ ] An inventory change records which user made it and when, and preserves the history of removals.
+- [ ] Available stock is distinguishable from stock committed to unfilled orders.
+- [ ] A planned receipt has an expected date and can be converted to actual stock.
+- [ ] The rollback restores the baseline schema.
+
+---
+
+## DEC-019 — Schema migration convention
+
+**Status:** Approved · **Date:** 2026-12-02 · **Approver:** aacayanan (with Claude Code planning session)
+
+**Decision:**
+
+- DEC-005 left the schema as a single `backend/db/init/01_schema.sql`,
+  re-applied by wiping the volume, with no migration history and no way to
+  roll back one change. C1 is the first schema change after that baseline, so
+  it establishes the convention:
+  - `backend/db/init/01_schema.sql` is the **baseline** and is not edited by
+    later tickets.
+  - Each schema change is a **forward migration**
+    `backend/db/init/<NN>_<YYYYMMDD>_<slug>.sql`, applied in filename order.
+  - Each forward migration has a **paired rollback**
+    `backend/db/down/<same name>.down.sql`. Rollbacks live outside
+    `backend/db/init/` on purpose — the Postgres image executes every
+    top-level `*.sql` it finds in the init directory, so a rollback placed
+    there would be run automatically on every fresh volume.
+  - Forward migrations are wrapped in `begin; … commit;` and must apply
+    cleanly to a database that already carries the baseline.
+- **No migration runner and no version table.** The init hook fires only on
+  an empty volume, so applying to an existing database is a documented
+  manual step (`psql -f -` piped into the compose `db` container — no host
+  `psql` required). A runner earns its keep when a second migration lands
+  with real rollback pressure; if that happens, adopt one rather than
+  extending the manual convention.
+- **Verification is a dedicated harness**, `backend/db/verify/`, which
+  applies the baseline and the migration to a scratch database inside the
+  `db` container, runs SQL assertions for each acceptance criterion, applies
+  the rollback and checks the baseline came back, then re-applies the
+  migration and re-runs the assertions. It never touches the development
+  database. The same assertions are exposed to pytest through
+  `backend/tests/test_c1_schema.py`, which is skipped unless
+  `TEST_DATABASE_URL` points at a throwaway database — the rest of the
+  suite stays fully offline.
+
+**Affected requirements:** DOC-005 (design docs — the schema is documented as a migration chain), DOC-006 (code + test artifacts — the verification harness), REQ-011 (data validation and error handling).
+
+**Affected tickets:** C1 and every later schema-bearing ticket (C2–C6).
+
+---
+
 ## Cross-references
 
 | Decision | Blocks | Resolves |
@@ -190,3 +325,6 @@ setting no longer affects onboarding).
 | DEC-002 / DEC-002b | B1, A1 role checks | R-001 design path |
 | DEC-003 | B1 auth scope, NB-001 | R-004 |
 | DEC-004 | A2, REQ-010 admin settings surface | UT-015 alignment |
+| DEC-005 | local Postgres baseline, C1 migration | Supabase unavailability |
+| DEC-018 | C2, C3, C5, C6 data models | ORD-002/003/004, INV-001–008 |
+| DEC-019 | C1+ schema changes, migration verification | No migration/rollback convention existed |
