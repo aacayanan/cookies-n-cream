@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, Navigate, useNavigate } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -13,6 +13,13 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { StatusPill } from "@/components/StatusPill";
+import { isAdmin } from "@/lib/auth";
+import {
+  CUSTOMER_STATUS_HELP,
+  createCustomer,
+  emptyCustomerForm,
+  validateCustomerForm,
+} from "@/lib/customers-api";
 import { cn } from "@/lib/utils";
 
 // Must match the Input component's styling so <select>s blend into the form.
@@ -31,25 +38,10 @@ function Field({ id, label, error, children }) {
 
 function CustomerNew() {
   const navigate = useNavigate();
-  const [form, setForm] = useState({
-    name: "",
-    email: "",
-    phone: "",
-    status: "ok",
-    address_line_1: "",
-    address_line_2: "",
-    city: "",
-    state: "",
-    postal_code: "",
-    billingSame: true,
-    billing_line_1: "",
-    billing_line_2: "",
-    billing_city: "",
-    billing_state: "",
-    billing_postal: "",
-    notes: "",
-  });
+  const [form, setForm] = useState(emptyCustomerForm);
   const [errors, setErrors] = useState({});
+  const [message, setMessage] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   function update(field) {
     return (event) => {
@@ -60,20 +52,29 @@ function CustomerNew() {
     };
   }
 
-  function handleSubmit(event) {
+  async function handleSubmit(event) {
     event.preventDefault();
 
-    const nextErrors = {};
-    if (!form.name.trim()) nextErrors.name = "Name is required.";
-    if (form.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email))
-      nextErrors.email = "Enter a valid email address.";
+    const nextErrors = validateCustomerForm(form);
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return;
 
-    // Placeholder only — no backend yet. The created record would POST to
-    // /api/customers and redirect to its detail page once the API exists.
-    console.log("placeholder customer create:", form);
-    navigate("/customers");
+    setMessage("");
+    setIsSubmitting(true);
+    try {
+      const created = await createCustomer(form);
+      navigate(created?.id ? `/customers/${created.id}` : "/customers");
+    } catch (error) {
+      setMessage(
+        error instanceof Error ? error.message : "Unable to connect to the backend",
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  if (!isAdmin()) {
+    return <Navigate to="/customers" replace />;
   }
 
   return (
@@ -90,7 +91,7 @@ function CustomerNew() {
         Add customer
       </h1>
       <p className="mt-2 text-sm text-muted-foreground">
-        New records are placeholder-only until the backend is connected.
+        Customer records are reused by orders, shipments, and trouble tickets.
       </p>
 
       <form onSubmit={handleSubmit} noValidate>
@@ -145,6 +146,9 @@ function CustomerNew() {
                 <option value="ok">OK</option>
                 <option value="shaky">Shaky</option>
               </select>
+              <p className="text-xs text-muted-foreground">
+                {CUSTOMER_STATUS_HELP}
+              </p>
             </Field>
             <div>
               <p className="mb-1.5 text-xs text-muted-foreground">
@@ -159,16 +163,21 @@ function CustomerNew() {
           <CardHeader>
             <CardTitle>Shipping address</CardTitle>
             <CardDescription>
-              Fields match the schema’s address columns.
+              Street address, city, state, and postal code. Line 1 is required.
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
-            <Field id="address_line_1" label="Address line 1">
+            <Field
+              id="address_line_1"
+              label="Address line 1"
+              error={errors.address_line_1}
+            >
               <Input
                 id="address_line_1"
                 value={form.address_line_1}
                 onChange={update("address_line_1")}
                 placeholder="1200 Harbor Blvd"
+                aria-invalid={Boolean(errors.address_line_1)}
               />
             </Field>
             <Field id="address_line_2" label="Address line 2 (optional)">
@@ -212,8 +221,7 @@ function CustomerNew() {
           <CardHeader>
             <CardTitle>Billing address</CardTitle>
             <CardDescription>
-              Not modeled in the schema yet — separate billing address is
-              placeholder-only for now.
+              Stored separately from shipping so orders keep the distinction.
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
@@ -222,24 +230,32 @@ function CustomerNew() {
                 type="checkbox"
                 className="size-4 accent-primary"
                 checked={form.billingSame}
-                onChange={(event) =>
-                  setForm((prev) => ({
-                    ...prev,
-                    billingSame: event.target.checked,
-                  }))
-                }
+                onChange={(event) => {
+                  const checked = event.target.checked;
+                  setForm((prev) => ({ ...prev, billingSame: checked }));
+                  setErrors((prev) =>
+                    prev.billing_line_1
+                      ? { ...prev, billing_line_1: undefined }
+                      : prev,
+                  );
+                }}
               />
               Same as shipping address
             </label>
 
             {!form.billingSame && (
               <>
-                <Field id="billing_line_1" label="Address line 1">
+                <Field
+                  id="billing_line_1"
+                  label="Address line 1"
+                  error={errors.billing_line_1}
+                >
                   <Input
                     id="billing_line_1"
                     value={form.billing_line_1}
                     onChange={update("billing_line_1")}
                     placeholder="1200 Harbor Blvd"
+                    aria-invalid={Boolean(errors.billing_line_1)}
                   />
                 </Field>
                 <Field id="billing_line_2" label="Address line 2 (optional)">
@@ -293,14 +309,19 @@ function CustomerNew() {
                 value={form.notes}
                 onChange={update("notes")}
                 rows={3}
-                className={cn(
-                  fieldClasses,
-                  "h-auto resize-y py-2",
-                )}
+                className={cn(fieldClasses, "h-auto resize-y py-2")}
                 placeholder="Delivery preferences, terms, account history…"
               />
             </Field>
           </CardContent>
+          {message && (
+            <p
+              className="px-(--card-spacing) text-sm font-medium text-destructive"
+              role="alert"
+            >
+              {message}
+            </p>
+          )}
           <CardFooter className="mt-4 flex-col gap-3 sm:flex-row sm:justify-end">
             <Link
               to="/customers"
@@ -308,7 +329,9 @@ function CustomerNew() {
             >
               Cancel
             </Link>
-            <Button type="submit">Save customer</Button>
+            <Button type="submit" disabled={isSubmitting}>
+              {isSubmitting ? "Saving…" : "Save customer"}
+            </Button>
           </CardFooter>
         </Card>
       </form>

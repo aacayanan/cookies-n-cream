@@ -7,8 +7,13 @@ ICE CREAM TRACK;project for managing customer orders, inventory, shipment tracki
 - Frontend: React + Vite
 - Language: JavaScript
 - Routing: React Router
-- Backend: To be confirmed 
-- Database: To be confirmed 
+- Backend: Flask (Python), `backend/app.py`
+- Database: locally-hosted PostgreSQL via Docker Compose
+
+The wired pages include login/accept-invite, admin invitation management, and
+the Customers module (list with wildcard search, create, view/edit, delete).
+Data pages call the API through `src/lib/api.js`; customer data access and
+form mapping live in `src/lib/customers-api.js`.
 
 ## Before Start
 

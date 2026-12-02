@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ChevronRight, Search, UserPlus } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
@@ -12,20 +12,42 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { StatusPill } from "@/components/StatusPill";
-import { customers } from "@/lib/customer-data";
+import { isAdmin } from "@/lib/auth";
+import { listCustomers } from "@/lib/customers-api";
 
 function Customers() {
   const [query, setQuery] = useState("");
+  const [customers, setCustomers] = useState([]);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
 
-  // Plain-text match against name, email, and phone.
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return customers;
-    return customers.filter((customer) =>
-      [customer.name, customer.email, customer.phone]
-        .filter(Boolean)
-        .some((field) => field.toLowerCase().includes(q)),
+  // Debounced server-side search (GEN-014). The backend translates the glob
+  // syntax (`*` any run, `?` one character) into SQL ILIKE.
+  useEffect(() => {
+    let ignore = false;
+    const timer = setTimeout(
+      () => {
+        listCustomers(query)
+          .then((rows) => {
+            if (ignore) return;
+            setCustomers(rows);
+            setError("");
+          })
+          .catch((err) => {
+            if (ignore) return;
+            setError(err instanceof Error ? err.message : "Unable to load customers");
+          })
+          .finally(() => {
+            if (!ignore) setLoading(false);
+          });
+      },
+      query ? 250 : 0,
     );
+
+    return () => {
+      ignore = true;
+      clearTimeout(timer);
+    };
   }, [query]);
 
   return (
@@ -35,13 +57,14 @@ function Customers() {
           <h1 className="text-2xl font-semibold tracking-tight">Customers</h1>
           <p className="mt-2 text-sm text-muted-foreground">
             Customer records reused by orders, shipments, and trouble tickets.
-            Data shown is placeholder content until the backend is connected.
           </p>
         </div>
-        <Link to="/customers/new" className={buttonVariants()}>
-          <UserPlus aria-hidden="true" />
-          Add customer
-        </Link>
+        {isAdmin() && (
+          <Link to="/customers/new" className={buttonVariants()}>
+            <UserPlus aria-hidden="true" />
+            Add customer
+          </Link>
+        )}
       </div>
 
       <Card className="mt-6">
@@ -49,7 +72,7 @@ function Customers() {
           <CardTitle>Customer list</CardTitle>
           <CardAction>
             <span className="text-sm text-muted-foreground">
-              {filtered.length} of {customers.length}
+              {customers.length} {customers.length === 1 ? "customer" : "customers"}
             </span>
           </CardAction>
         </CardHeader>
@@ -72,15 +95,32 @@ function Customers() {
                 className="pl-8"
               />
             </div>
+            <p className="mt-2 text-xs text-muted-foreground">
+              Wildcards: <code>*</code> matches any characters, <code>?</code>{" "}
+              matches one (for example, <code>Sm*</code>).
+            </p>
           </div>
 
-          {filtered.length === 0 ? (
+          {error ? (
+            <p
+              className="border-t border-border py-6 text-center text-sm font-medium text-destructive"
+              role="alert"
+            >
+              {error}
+            </p>
+          ) : loading ? (
             <p className="border-t border-border py-6 text-center text-sm text-muted-foreground">
-              No customers match “{query}”.
+              Loading customers…
+            </p>
+          ) : customers.length === 0 ? (
+            <p className="border-t border-border py-6 text-center text-sm text-muted-foreground">
+              {query.trim()
+                ? `No customers match “${query.trim()}”.`
+                : "No customers yet."}
             </p>
           ) : (
             <ul className="divide-y divide-border border-t border-border">
-              {filtered.map((customer) => (
+              {customers.map((customer) => (
                 <li key={customer.id}>
                   <Link
                     to={`/customers/${customer.id}`}
@@ -91,7 +131,7 @@ function Customers() {
                         {customer.name}
                       </p>
                       <p className="truncate text-xs text-muted-foreground">
-                        {customer.email}
+                        {customer.email || "No email"}
                         {customer.phone ? ` · ${customer.phone}` : ""}
                       </p>
                     </div>
