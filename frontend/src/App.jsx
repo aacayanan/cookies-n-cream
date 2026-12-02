@@ -12,6 +12,10 @@ import CustomerDetail from "./pages/CustomerDetail";
 import Orders from "./pages/Orders";
 import Inventory from "./pages/Inventory";
 import Shipments from "./pages/Shipments";
+import ShipmentNew from "./pages/ShipmentNew";
+import ShipmentDetail from "./pages/ShipmentDetail";
+import ShipmentReports from "./pages/ShipmentReports";
+import ShippingSettings from "./pages/ShippingSettings";
 import TroubleTickets from "./pages/TroubleTickets";
 import Reports from "./pages/Reports";
 import Account from "./pages/Account";
@@ -39,10 +43,14 @@ function App() {
           <Route path="/orders" element={<Orders />} />
           <Route path="/inventory" element={<Inventory />} />
           <Route path="/shipments" element={<Shipments />} />
+          <Route path="/shipments/new" element={<ShipmentNew />} />
+          <Route path="/shipments/reports" element={<ShipmentReports />} />
+          <Route path="/shipments/:id" element={<ShipmentDetail />} />
           <Route path="/trouble-tickets" element={<TroubleTickets />} />
           {/* Admin-only: the sidebar entry is hidden for members, but the
               backend enforces the role on every request regardless. */}
           <Route path="/invitations" element={<InviteUsers />} />
+          <Route path="/shipping-settings" element={<ShippingSettings />} />
           {/* Reports: reachable from the dashboard quick action; no sidebar entry yet */}
           <Route path="/reports" element={<Reports />} />
           <Route path="/account" element={<Account />} />

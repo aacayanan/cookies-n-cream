@@ -16,6 +16,11 @@ const ADDRESS_FIELDS = [
   "postal_code",
 ];
 
+// The shipping region an address belongs to (SHP-004). It decides which
+// shipping options apply to the destination, so it is part of the address
+// rather than a separate field.
+const REGION_FIELD = "region_id";
+
 async function request(url, options) {
   const response = await apiFetch(url, options);
   const body = await response.json().catch(() => null);
@@ -71,6 +76,7 @@ function cleanAddress(source) {
     city: source.city?.trim() || null,
     state: source.state?.trim() || null,
     postal_code: source.postal_code?.trim() || null,
+    [REGION_FIELD]: source[REGION_FIELD] || null,
   };
 }
 
@@ -85,18 +91,22 @@ export function emptyCustomerForm() {
     city: "",
     state: "",
     postal_code: "",
+    region_id: "",
     billingSame: true,
     billing_line_1: "",
     billing_line_2: "",
     billing_city: "",
     billing_state: "",
     billing_postal: "",
+    billing_region_id: "",
     notes: "",
   };
 }
 
 function sameAddress(a, b) {
-  return ADDRESS_FIELDS.every((field) => (a?.[field] ?? null) === (b?.[field] ?? null));
+  return [...ADDRESS_FIELDS, REGION_FIELD].every(
+    (field) => (a?.[field] ?? null) === (b?.[field] ?? null),
+  );
 }
 
 export function customerToForm(customer) {
@@ -114,12 +124,14 @@ export function customerToForm(customer) {
     city: shipping.city ?? "",
     state: shipping.state ?? "",
     postal_code: shipping.postal_code ?? "",
+    region_id: shipping.region_id ?? "",
     billingSame,
     billing_line_1: billingSame ? "" : billing.address_line_1 ?? "",
     billing_line_2: billingSame ? "" : billing.address_line_2 ?? "",
     billing_city: billingSame ? "" : billing.city ?? "",
     billing_state: billingSame ? "" : billing.state ?? "",
     billing_postal: billingSame ? "" : billing.postal_code ?? "",
+    billing_region_id: billingSame ? "" : billing.region_id ?? "",
     notes: customer.notes ?? "",
   };
 }
@@ -134,6 +146,7 @@ export function toPayload(form) {
         city: form.billing_city,
         state: form.billing_state,
         postal_code: form.billing_postal,
+        region_id: form.billing_region_id,
       });
 
   return {
