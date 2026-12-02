@@ -1,10 +1,10 @@
 // PLACEHOLDER DATA for the Customers pages — visual mock only; no backend hookup yet.
-// Field names mirror the `customers` table in backend/db/init/01_schema.sql
-// where possible. Two fields have NO schema backing yet (future backend concerns,
-// same treatment as "overdue invoices" on the dashboard):
-//   - `status` (Preferred / OK / Shaky) — customers table has no status column
-//   - `billingAddress` — schema has a single address only (address_line_1, city, …)
-// Shipping address uses the schema's exact column names (address_line_1, etc.).
+// Field names mirror the schema in backend/db/init/ where possible.
+//   - `status` (preferred / ok / shaky) is the `customer_status` enum on
+//     `customers`; "OK" is a display label, not a stored value.
+//   - `shippingAddress` and `billingAddress` are the two rows of
+//     `customer_addresses` (kind: shipping / billing), each with the schema's
+//     exact column names (address_line_1, city, …).
 // Related orders/tickets reference real order_status / ticket_status enum values.
 
 // Customers must be reused by orders, shipments, and trouble tickets later —
