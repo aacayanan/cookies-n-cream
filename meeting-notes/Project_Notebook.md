@@ -231,6 +231,7 @@ The initial delivery will focus on the basic user flow, dashboard, authenticatio
 
 **Update (11/22/26):** Data endpoints are now enforced server-side: a `login_required` decorator on the backend verifies the `Authorization: Bearer` token against Supabase Auth and rejects unauthenticated, invalid, or expired requests with 401 (`/api/health`, `/api/login`, and `/api/signup` remain public). The `/api/inventory` table-name mismatch was fixed (`inventory_items`), and CORS is restricted to a configurable origin allowlist (`CORS_ORIGINS`). This closes the API-side halves of risks R-002 and R-005.
 
+**Update (12/02/26, ticket C3 sub-issue #34 — order logic):** The pure business rules the C4 sub-ticket left blocked on C3 now exist as a standalone module, `backend/order_logic.py`, with 24 offline unit tests (`backend/tests/test_order_logic_unit.py`, UT-072–UT-079). It covers: deriving unshipped/partial/full fulfillment from shipped box quantities (no stored flag, DEC-021); consuming and restoring `quantity_committed` when box quantities change (partial shipments leave the balance reserved); summing rate-derived shipping cost (client costs never used); ORD-014 post-shipment billing on modify/cancel via an explicit `shipping_adjustment_amount` (positive = charge due, negative = refund); ORD-015 payment-date sync to `shipments.payment_received_at`; handling the C4 retention guard (`ICE01` → 409) during order teardown; and the read-only `GET /api/orders` shape the shipment form depends on. **Not yet done:** the module is not wired into `app.py` — the `/api/orders` create/modify/cancel routes, the reservation transaction and the order-module UI are still open under C3 (issue #17). The earlier route-level test file `test_order_logic.py` exercises those unbuilt routes and fails until they exist, so it is tracked as planned (UT-030–UT-032), not passing.
 
 #### Performance-Related Requirements
 
@@ -273,7 +274,7 @@ The following performance requirements are preliminary and may be refined during
 | REQ-003        | Role-based access for administrators and members    | Application Software                | Sprint 1                                                                | Critical            | Implemented (B1, 12/01/26) |        |
 | REQ-004        | Dashboard and navigation                            | Application Software                | Sprint 1                                                                | Critical            | In progress |        |
 | REQ-005        | Customer creation and customer viewing              | Application Software / User Process | Sprint 1                                                                | High                | Implemented (C2, 12/02/26) |        |
-| REQ-006        | Order entry and order status management             | Application Software / User Process | Sprint 2                                                                | Critical            | Proposed    |        |
+| REQ-006        | Order entry and order status management             | Application Software / User Process | Sprint 2                                                                | Critical            | Proposed    |   In progress (C3 logic helpers + unit tests 12/02/26; routes and UI pending)     |
 | REQ-007        | Inventory checking and updating                     | Application Software / User Process | Sprint 2                                                                | Critical            | Proposed    |        |
 | REQ-008        | Shipment tracking and activity logs                 | Application Software / User Process | Sprint 2                                                                | High                | In progress |        |
 | REQ-009        | Trouble-ticket creation and tracking                | Application Software / User Process | Sprint 3                                                                | High                | Proposed    |        |
@@ -575,7 +576,21 @@ The remaining sketches in `ui-sketches/` cover individual pages in the same styl
 
 ### 7.e. Detailed Design
 
-<!-- Add component details, class diagrams, sequence diagrams, algorithms, API contracts, and other implementation-level decisions. -->
+#### Backend order logic module (`backend/order_logic.py`)
+
+*(New 12/02/26, C3 sub-issue #34.)* A framework-free module of pure functions: no Flask, no database, no auth, so the C3 routes can call it inside their transactions and the rules can be unit-tested without the DB seam.
+
+| Function | Purpose | Requirement(s) |
+|---|---|---|
+| `derive_line_fulfillment` | Per order line: shipped vs. ordered quantity → `unshipped` / `partial` / `full`; remaining quantity clamped at 0 | REQ-006, REQ-008 |
+| `sync_reservations_on_box_change` | Adjusts `quantity_committed` by the exact per-line delta between prior and new `shipment_box_items`; raises `INVALID_ORDER_ITEM` / `INVALID_SHIPPED_QUANTITY` (422) and `INSUFFICIENT_COMMITTED_STOCK` (409) | REQ-007, REQ-008 |
+| `sum_incurred_shipping` | Sums `shipments.shipping_cost` (fallback: box costs); client-supplied costs are never used | REQ-008, DEC-021 |
+| `apply_ord_014_post_shipment_billing` | On modify/cancel of an order with shipped activity, bills incurred shipping and records `shipping_adjustment_amount` (charge or refund) | ORD-014, DEC-007 interim |
+| `sync_payment_date_to_shipments` | Records the order payment date and sets `payment_received_at` on all its shipments so the 30-day retention trigger can age them out | ORD-015, SHP-011 |
+| `teardown_order_respecting_retention` | Maps the retention guard's SQLSTATE `ICE01` to `SHIPMENT_RETENTION_HOLD` (409); re-raises anything else | SHP-011 |
+| `build_orders_response_for_shipments` | Builds the read-only `GET /api/orders` shape (items, customer, shipping totals, frozen destinations) without mutating customer addresses | GEN-030 |
+
+Errors use one exception type, `OrderC4IntegrationError(code, message, status_code)`, so routes can translate failures to JSON uniformly.
 
 #### UI stack — shadcn/ui + Tailwind CSS v4
 
@@ -727,7 +742,15 @@ Test suite: `backend/tests/` (pytest) — `test_login.py`, `test_signup.py`, `te
 | UT-045 | `GET /api/inventory` failure path | Supabase not configured | Client factory patched to return `None` (missing `.env`) | `GET /api/inventory` with any bearer token | 503, `{"error":"Supabase is not configured"}` | REQ-011 |
 | UT-046 | Public endpoints | Auth endpoints stay public | No `Authorization` header | `GET /api/health`; `POST /api/login` (empty body); `POST /api/signup` (empty body) | 200 for health; 400 validation errors for login/signup — no 401 | REQ-002, REQ-011 |
 | UT-047 | CORS allowlist | Browser origins outside the allowlist are rejected | Default `CORS_ORIGINS` (Vite dev origin) | `GET /api/health` with an allowed origin and with an unlisted origin | Allowed origin echoed in `Access-Control-Allow-Origin`; unlisted origin gets no header | REQ-011 |
-
+| UT-072 | `derive_line_fulfillment` | Fulfillment is derived, never stored | Lines of 5 units: none shipped, 2 shipped, 3+2 shipped across two boxes | Call the function | `unshipped` / `partial` / `full`; quantities sum across boxes; remaining is clamped at 0 | REQ-006, REQ-008 |
+| UT-073 | `sync_reservations_on_box_change` | Box changes move committed stock by the exact delta | Ordered 5, committed 5; ship 2; then reduce a box 3 → 1 (committed 2); then an unchanged box | Call the function for each case | Committed 5 → 3 (delta +2); 2 → 4 (delta −2); unchanged → no-op, empty delta map | REQ-007, REQ-008 |
+| UT-074 | `sync_reservations_on_box_change` | Invalid shipments are rejected | Ship 6 of 5; unknown order item; ship 3 with committed 1 | Call the function for each case | `INVALID_SHIPPED_QUANTITY` 422; `INVALID_ORDER_ITEM` 422; `INSUFFICIENT_COMMITTED_STOCK` 409 with committed stock untouched | REQ-007, REQ-008 |
+| UT-075 | `sum_incurred_shipping` | Shipping is summed from rate-derived costs | Shipment cost 40.00 plus a shipment with only box costs 5.10 + 4.90; empty list; 1.005 | Call the function | 50.00; 0.00; 1.01 (half-up rounding) | REQ-008 |
+| UT-076 | `apply_ord_014_post_shipment_billing` | Post-shipment cancel/modify bills incurred shipping | Shipped order, shipment cost 40.00, billed 0 → cancel (client payload says total 0.01); partially shipped, subtotal 200, billed 15 → modify; billed 50, incurred 40 → modify | Call with each action | Cancel: status `cancelled`, billed 40.00, total 40.00; modify: total 240.00, adjustment +25.00; over-billed: adjustment −10.00 (refund); client payload ignored | ORD-014 |
+| UT-077 | `apply_ord_014_post_shipment_billing` | Pre-shipment cancel zeroes charges; bad action rejected | Reserved order, no shipments → cancel; shipped order with action `refund` | Call the function | Status `cancelled`, total/shipping 0.00; `INVALID_ACTION` 400 | ORD-014 |
+| UT-078 | `sync_payment_date_to_shipments` | Payment date reaches every shipment | Date string `2026-12-02`; naive datetime; aware ISO string | Call with two shipments each | Order `payment_date` is `2026-12-02`; each shipment gets `2026-12-02T00:00:00+00:00`; naive datetimes are treated as UTC; aware strings preserved | ORD-015, SHP-011 |
+| UT-079 | `teardown_order_respecting_retention` | The retention guard is honored | Delete succeeds; error with `pgcode` `ICE01`; error whose message contains `ICE01`; unrelated `RuntimeError` | Call with each delete function | Success dict; `SHIPMENT_RETENTION_HOLD` 409 (both ICE01 forms); other error re-raised unchanged | SHP-011 |
+| UT-080 | `build_orders_response_for_shipments` | `GET /api/orders` shape stays compatible with the shipment form | Order with lines, customer, one shipment at 40.00 (and one order with no shipments, stored shipping 7.50) | Call the function | Shipping 40.00, total 240.00, customer/items/destinations shaped as the form expects; no shipments → stored cost 7.50, total 107.50, default status `reserved` | GEN-030, REQ-008 |
 
 ### 8.c. Unit Test Review Notes *(Optional)*
 
@@ -737,53 +760,62 @@ Test suite: `backend/tests/` (pytest) — `test_login.py`, `test_signup.py`, `te
 
 Executed 10/29/26 against build `c568b28` with `python -m pytest tests/ -v`: **32 passed** (0.16s). Rows UT-012–UT-032 are not executed — those endpoints are not implemented yet. Re-executed 11/22/26 against build `61f872e`: **45 passed** (0 failed) — the original 32 still pass, plus the new UT-042–UT-047 authentication/CORS cases. Re-executed 12/01/26 after the local-Postgres migration: **55 passed** — the suite was rewritten against the `db` seam (older result rows below reflect the Supabase-era messages and are superseded where noted in §8.b). Re-executed 12/01/26 after B1 (RBAC + invitation flow): **71 passed** (0 failed, ~2s, fully offline) — UT-016–UT-023 now covered by `test_rbac.py` and `test_invitations.py`, plus the signup 410-retirement test and updated login/inventory/logout/idle fixtures for the per-request profile check. Re-executed 12/02/26 after C1 (schema expansion): **71 passed, 1 skipped** (0 failed, ~2s, still fully offline) — no existing case changed, because the migration does not alter any column the current routes read; the one skipped module is `test_c1_schema.py`, which needs a real Postgres and is documented as IT-007–IT-012 in §8.e/§8.g. Run separately with `TEST_DATABASE_URL` set, that module reports **1 passed**. Re-executed 12/02/26 after C2 (customers): **105 passed, 1 skipped** (0 failed, ~2s, still fully offline) — UT-024–UT-029 are now covered by `test_customers.py` and `test_customers_search.py`, with the extra coverage recorded as UT-048–UT-052 (member write gate, delete/404, delete-with-orders 409, database-unreachable 503, glob translation). The same routes were exercised against the live Postgres in Docker (create a hyphenated customer with distinct addresses → search `Sm*` and `O*-Bri` → validation 400s → detail 404 → update upsert → delete 204 → subsequent 404).
 
-| Test ID | Build/version | Execution date | Tester | Actual result | Pass/fail | Defect ID | Retest result |
-|---|---|---|---|---|:---:|---|---|
-| UT-001 | c568b28 | 10/29/26 | Aaron | 200, `{"status":"ok"}` — as expected | Pass | — | — |
-| UT-002 | c568b28 | 10/29/26 | Aaron | 400 for all missing-credential cases — as expected | Pass | — | — |
-| UT-003 | c568b28 | 10/29/26 | Aaron | 400 for all blank-credential cases — as expected | Pass | — | — |
-| UT-004 | c568b28 | 10/29/26 | Aaron | 400 for null credentials, no 500 — as expected | Pass | — | — |
-| UT-005 | c568b28 | 10/29/26 | Aaron | 400 for non-JSON and non-object bodies, no 500 — as expected | Pass | — | — |
-| UT-006 | c568b28 | 10/29/26 | Aaron | 200; auth client received stripped email — as expected | Pass | — | — |
-| UT-007 | c568b28 | 10/29/26 | Aaron | 200 with user and full session block — as expected | Pass | — | — |
-| UT-008 | c568b28 | 10/29/26 | Aaron | 401, `{"error":"Invalid email or password"}` — as expected | Pass | — | — |
-| UT-009 | c568b28 | 10/29/26 | Aaron | 401, invalid-credentials error — as expected | Pass | — | — |
-| UT-010 | c568b28 | 10/29/26 | Aaron | 503, `{"error":"Supabase is not configured"}` — as expected | Pass | — | — |
-| UT-011 | c568b28 | 10/29/26 | Aaron | 502, no stack trace leaked — as expected | Pass | — | — |
-| UT-033 | c568b28 | 10/29/26 | Aaron | 403, unconfirmed-email message — as expected | Pass | — | — |
-| UT-034 | c568b28 | 10/29/26 | Aaron | 400 with specific messages for all 6 invalid payloads — as expected | Pass | — | — |
-| UT-035 | c568b28 | 10/29/26 | Aaron | 400 for JSON array body, no 500 — as expected | Pass | — | — |
-| UT-036 | c568b28 | 10/29/26 | Aaron | 201; `email_confirm: True`, `full_name` in metadata, session returned — as expected | Pass | — | — |
-| UT-037 | c568b28 | 10/29/26 | Aaron | 201 with `session: null` and sign-in fallback message — as expected | Pass | — | — |
-| UT-038 | c568b28 | 10/29/26 | Aaron | 409, duplicate-email message — as expected | Pass | — | — |
-| UT-039 | c568b28 | 10/29/26 | Aaron | 400, weak-password reason — as expected | Pass | — | — |
-| UT-040 | c568b28 | 10/29/26 | Aaron | 503, not-configured message — as expected | Pass | — | — |
-| UT-041 | c568b28 | 10/29/26 | Aaron | 502, `{"error":"Account creation is unavailable"}` — as expected | Pass | — | — |
-| UT-042 | 61f872e | 11/22/26 | Aaron | 401 for all missing/malformed-header cases — as expected | Pass | — | — |
-| UT-043 | 61f872e | 11/22/26 | Aaron | 401, `{"error":"Invalid or expired token"}` — as expected | Pass | — | — |
-| UT-044 | 61f872e | 11/22/26 | Aaron | 200 with the row; query targeted `inventory_items` — as expected | Pass | — | — |
-| UT-045 | 61f872e | 11/22/26 | Aaron | 503, `{"error":"Supabase is not configured"}` — as expected | Pass | — | — |
-| UT-046 | 61f872e | 11/22/26 | Aaron | Health 200; login/signup 400 validation, no 401 — as expected | Pass | — | — |
-| UT-047 | 61f872e | 11/22/26 | Aaron | Allowed origin echoed; unlisted origin gets no `Access-Control-Allow-Origin` — as expected | Pass | — | — |
-| UT-016 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron | Admin passes the `require_role` check (request reaches view validation, 400) — as expected | Pass | — | — |
-| UT-017 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron | Member → `POST /api/invitations` → 403 "You do not have permission to perform this action"; nothing written — as expected | Pass | — | — |
-| UT-018 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron | Missing profile row → 403 "Account is not configured"; unknown role string → 403 (deny-by-default) — as expected | Pass | — | — |
-| UT-019 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron | Admin creates invitation → 201; stored token param is the SHA-256 hash ≠ raw token in `invite_url`; expiry ≈ +7 days; `org_id` forced to the caller's org — as expected | Pass | — | — |
-| UT-020 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron | Member and unauthenticated create → 403/401 respectively — as expected | Pass | — | — |
-| UT-021 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron | Blank email → 400; role outside member/admin → 400; duplicate pending invite → 409 — as expected | Pass | — | — |
-| UT-022 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron | Valid token accept → 201; profile inserted with the invited role + org; invitation marked used in the same transaction — as expected | Pass | — | — |
-| UT-023 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron | Unknown token → 404; used → 410; expired → 410; short password → 400; duplicate email → 409; no account created in any failure case — as expected | Pass | — | — |
-| UT-024 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron | `POST /api/customers` with name, shipping, billing, status `preferred` → 201; both address rows written (kinds shipping/billing); the returned customer carries an id and both nested addresses — as expected | Pass | — | — |
-| UT-025 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron | Missing name → 400 "Name is required"; missing shipping line 1 → 400 "Shipping address line 1 is required"; nothing written — as expected | Pass | — | — |
-| UT-026 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron | "Mary-Jane Smith-Lee" → 201 and stored unchanged in the insert parameters — as expected | Pass | — | — |
-| UT-027 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron | Status `vip` → 400 listing preferred/ok/shaky; nothing written — as expected | Pass | — | — |
-| UT-028 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron | `GET /api/customers?search=Sm*` builds the bound pattern `%Sm%` across name/email/phone; returns Smith-Lee/Smyth, not Jones (and the live run returned Smith-Lee) — as expected | Pass | — | — |
-| UT-029 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron | Unknown customer id → 404 "Customer not found"; a non-UUID id is also mapped to 404 — as expected | Pass | — | — |
-| UT-048 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron | Member POST/PUT/DELETE → 403 "You do not have permission to perform this action" and `transaction_executes == []`; member GET → 200 — as expected | Pass | — | — |
-| UT-049 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron | Delete → 204 with the SQL scoped to `(id, org)`; unknown id → 404 — as expected | Pass | — | — |
-| UT-050 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron | `ForeignKeyViolation` on delete → 409 "Customer has orders and cannot be deleted" — as expected | Pass | — | — |
-| UT-051 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron | `OperationalError` → 503 "Database is unavailable" — as expected | Pass | — | — |
-| UT-052 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron | Glob translation: `Sm*`→`%Sm%`, `O*-Bri`→`%O%-Bri%`, `S?ith`→`%S_ith%`, `100% Co`→`%100\% Co%`, `under_score`→`%under\_score%`, `a\b`→`%a\\b%`, blank→`None` — as expected | Pass | — | — |
+| Test ID | Build/version | Execution date | Tester    | Actual result | Pass/fail | Defect ID | Retest result |
+|---|---|---|-----------|---|:---:|---|---|
+| UT-001 | c568b28 | 10/29/26 | Aaron     | 200, `{"status":"ok"}` — as expected | Pass | — | — |
+| UT-002 | c568b28 | 10/29/26 | Aaron     | 400 for all missing-credential cases — as expected | Pass | — | — |
+| UT-003 | c568b28 | 10/29/26 | Aaron     | 400 for all blank-credential cases — as expected | Pass | — | — |
+| UT-004 | c568b28 | 10/29/26 | Aaron     | 400 for null credentials, no 500 — as expected | Pass | — | — |
+| UT-005 | c568b28 | 10/29/26 | Aaron     | 400 for non-JSON and non-object bodies, no 500 — as expected | Pass | — | — |
+| UT-006 | c568b28 | 10/29/26 | Aaron     | 200; auth client received stripped email — as expected | Pass | — | — |
+| UT-007 | c568b28 | 10/29/26 | Aaron     | 200 with user and full session block — as expected | Pass | — | — |
+| UT-008 | c568b28 | 10/29/26 | Aaron     | 401, `{"error":"Invalid email or password"}` — as expected | Pass | — | — |
+| UT-009 | c568b28 | 10/29/26 | Aaron     | 401, invalid-credentials error — as expected | Pass | — | — |
+| UT-010 | c568b28 | 10/29/26 | Aaron     | 503, `{"error":"Supabase is not configured"}` — as expected | Pass | — | — |
+| UT-011 | c568b28 | 10/29/26 | Aaron     | 502, no stack trace leaked — as expected | Pass | — | — |
+| UT-033 | c568b28 | 10/29/26 | Aaron     | 403, unconfirmed-email message — as expected | Pass | — | — |
+| UT-034 | c568b28 | 10/29/26 | Aaron     | 400 with specific messages for all 6 invalid payloads — as expected | Pass | — | — |
+| UT-035 | c568b28 | 10/29/26 | Aaron     | 400 for JSON array body, no 500 — as expected | Pass | — | — |
+| UT-036 | c568b28 | 10/29/26 | Aaron     | 201; `email_confirm: True`, `full_name` in metadata, session returned — as expected | Pass | — | — |
+| UT-037 | c568b28 | 10/29/26 | Aaron     | 201 with `session: null` and sign-in fallback message — as expected | Pass | — | — |
+| UT-038 | c568b28 | 10/29/26 | Aaron     | 409, duplicate-email message — as expected | Pass | — | — |
+| UT-039 | c568b28 | 10/29/26 | Aaron     | 400, weak-password reason — as expected | Pass | — | — |
+| UT-040 | c568b28 | 10/29/26 | Aaron     | 503, not-configured message — as expected | Pass | — | — |
+| UT-041 | c568b28 | 10/29/26 | Aaron     | 502, `{"error":"Account creation is unavailable"}` — as expected | Pass | — | — |
+| UT-042 | 61f872e | 11/22/26 | Aaron     | 401 for all missing/malformed-header cases — as expected | Pass | — | — |
+| UT-043 | 61f872e | 11/22/26 | Aaron     | 401, `{"error":"Invalid or expired token"}` — as expected | Pass | — | — |
+| UT-044 | 61f872e | 11/22/26 | Aaron     | 200 with the row; query targeted `inventory_items` — as expected | Pass | — | — |
+| UT-045 | 61f872e | 11/22/26 | Aaron     | 503, `{"error":"Supabase is not configured"}` — as expected | Pass | — | — |
+| UT-046 | 61f872e | 11/22/26 | Aaron     | Health 200; login/signup 400 validation, no 401 — as expected | Pass | — | — |
+| UT-047 | 61f872e | 11/22/26 | Aaron     | Allowed origin echoed; unlisted origin gets no `Access-Control-Allow-Origin` — as expected | Pass | — | — |
+| UT-016 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron     | Admin passes the `require_role` check (request reaches view validation, 400) — as expected | Pass | — | — |
+| UT-017 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron     | Member → `POST /api/invitations` → 403 "You do not have permission to perform this action"; nothing written — as expected | Pass | — | — |
+| UT-018 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron     | Missing profile row → 403 "Account is not configured"; unknown role string → 403 (deny-by-default) — as expected | Pass | — | — |
+| UT-019 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron     | Admin creates invitation → 201; stored token param is the SHA-256 hash ≠ raw token in `invite_url`; expiry ≈ +7 days; `org_id` forced to the caller's org — as expected | Pass | — | — |
+| UT-020 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron     | Member and unauthenticated create → 403/401 respectively — as expected | Pass | — | — |
+| UT-021 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron     | Blank email → 400; role outside member/admin → 400; duplicate pending invite → 409 — as expected | Pass | — | — |
+| UT-022 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron     | Valid token accept → 201; profile inserted with the invited role + org; invitation marked used in the same transaction — as expected | Pass | — | — |
+| UT-023 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron     | Unknown token → 404; used → 410; expired → 410; short password → 400; duplicate email → 409; no account created in any failure case — as expected | Pass | — | — |
+| UT-024 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron     | `POST /api/customers` with name, shipping, billing, status `preferred` → 201; both address rows written (kinds shipping/billing); the returned customer carries an id and both nested addresses — as expected | Pass | — | — |
+| UT-025 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron     | Missing name → 400 "Name is required"; missing shipping line 1 → 400 "Shipping address line 1 is required"; nothing written — as expected | Pass | — | — |
+| UT-026 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron     | "Mary-Jane Smith-Lee" → 201 and stored unchanged in the insert parameters — as expected | Pass | — | — |
+| UT-027 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron     | Status `vip` → 400 listing preferred/ok/shaky; nothing written — as expected | Pass | — | — |
+| UT-028 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron     | `GET /api/customers?search=Sm*` builds the bound pattern `%Sm%` across name/email/phone; returns Smith-Lee/Smyth, not Jones (and the live run returned Smith-Lee) — as expected | Pass | — | — |
+| UT-029 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron     | Unknown customer id → 404 "Customer not found"; a non-UUID id is also mapped to 404 — as expected | Pass | — | — |
+| UT-048 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron     | Member POST/PUT/DELETE → 403 "You do not have permission to perform this action" and `transaction_executes == []`; member GET → 200 — as expected | Pass | — | — |
+| UT-049 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron     | Delete → 204 with the SQL scoped to `(id, org)`; unknown id → 404 — as expected | Pass | — | — |
+| UT-050 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron     | `ForeignKeyViolation` on delete → 409 "Customer has orders and cannot be deleted" — as expected | Pass | — | — |
+| UT-051 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron     | `OperationalError` → 503 "Database is unavailable" — as expected | Pass | — | — |
+| UT-052 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron     | Glob translation: `Sm*`→`%Sm%`, `O*-Bri`→`%O%-Bri%`, `S?ith`→`%S_ith%`, `100% Co`→`%100\% Co%`, `under_score`→`%under\_score%`, `a\b`→`%a\\b%`, blank→`None` — as expected | Pass | — | — |
+| UT-072 | C3 #34 (`[branch]`) | 12/02/26 | Patricia  | unshipped / partial / full derived correctly; quantities sum across boxes; remaining clamped at 0 — as expected | Pass | — | — |
+| UT-073 | C3 #34 (`[branch]`) | 12/02/26 | Patricia  | Committed 5 → 3 (delta +2); 2 → 4 (delta −2); unchanged box → no-op — as expected | Pass | — | — |
+| UT-074 | C3 #34 (`[branch]`) | 12/02/26 | Patricia  | 422 INVALID_SHIPPED_QUANTITY, 422 INVALID_ORDER_ITEM, 409 INSUFFICIENT_COMMITTED_STOCK; committed stock untouched — as expected | Pass | — | — |
+| UT-075 | C3 #34 (`[branch]`) | 12/02/26 | Patricia  | 50.00 from shipment + box fallback; empty → 0.00; 1.005 → 1.01 — as expected | Pass | — | — |
+| UT-076 | C3 #34 (`[branch]`) | 12/02/26 | Patricia  | Cancel → billed 40.00, total 40.00; modify → total 240.00, adjustment +25.00; over-billed → −10.00; client payload ignored — as expected | Pass | — | — |
+| UT-077 | C3 #34 (`[branch]`) | 12/02/26 | Patricia  | Pre-shipment cancel → total/shipping 0.00; action `refund` → INVALID_ACTION 400 — as expected | Pass | — | — |
+| UT-078 | C3 #34 (`[branch]`) | 12/02/26 | Patricia  | Shipments set to `2026-12-02T00:00:00+00:00`; naive datetime treated as UTC; aware string preserved — as expected | Pass | — | — |
+| UT-079 | C3 #34 (`[branch]`) | 12/02/26 | Patricia  | `ICE01` via `pgcode` and via message → 409 SHIPMENT_RETENTION_HOLD; other errors re-raised — as expected | Pass | — | — |
+| UT-080 | C3 #34 (`[branch]`) | 12/02/26 | Patricia  | Shipping 40.00 / total 240.00 with shipments; stored 7.50 / 107.50 without; default status `reserved` — as expected | Pass | — | — |
 
 ### 8.e. Integration Test Plan
 
@@ -1019,14 +1051,14 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 ## Hours by Team Member
 
 | Team member | Current period | Cumulative hours |
-|---|---:|---:|
-| Aaron Cayanan | 20 | 24 |
-| Marcos Munez | 7 | 8 |
-| Patricia Alfonso | 4 | 7 |
-| Matthew Guiao | 0 | 1 |
-| Alex Ivaniuk | 3 | 4 |
-| Nicolas Reyasbautista | 1 | 4 |
-| **Total** | **35** | **48** |
+|---|---------------:|-----------------:|
+| Aaron Cayanan |             20 |               24 |
+| Marcos Munez |              7 |                8 |
+| Patricia Alfonso |              5 |               12 |
+| Matthew Guiao |              0 |                1 |
+| Alex Ivaniuk |              3 |                4 |
+| Nicolas Reyasbautista |              1 |                4 |
+| **Total** |         **35** |           **48** |
 
 
 ---
