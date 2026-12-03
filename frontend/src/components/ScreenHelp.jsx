@@ -1,6 +1,8 @@
 import { useState } from "react";
-import { CircleHelp, X } from "lucide-react";
+import { CircleHelp, Pencil, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import HelpEditor from "@/components/HelpEditor";
+import { isAdmin } from "@/lib/auth";
 import { getScreenHelp } from "@/lib/help-content";
 import { useHelpText } from "@/lib/help-api";
 
@@ -10,9 +12,10 @@ import { useHelpText } from "@/lib/help-api";
 // Usage: <ScreenHelp screen="customers" />
 function ScreenHelp({ screen }) {
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
   const help = getScreenHelp(screen);
   // The org's edited text (GEN-019) wins over the built-in default.
-  const { text: body } = useHelpText(screen, help?.body);
+  const { text: body, isCustom } = useHelpText(screen, help?.body);
   if (!help) return null;
 
   const panelId = `screen-help-${screen}`;
@@ -41,14 +44,41 @@ function ScreenHelp({ screen }) {
             <p className="font-medium">{help.title}</p>
             <button
               type="button"
-              onClick={() => setOpen(false)}
+              onClick={() => {
+                setOpen(false);
+                setEditing(false);
+              }}
               className="text-muted-foreground hover:text-foreground"
               aria-label="Close help"
             >
               <X className="size-4" aria-hidden="true" />
             </button>
           </div>
-          <p className="mt-2 text-muted-foreground">{body}</p>
+          {editing ? (
+            <div className="mt-2">
+              <HelpEditor
+                helpKey={screen}
+                text={body}
+                isCustom={isCustom}
+                onDone={() => setEditing(false)}
+              />
+            </div>
+          ) : (
+            <>
+              <p className="mt-2 text-muted-foreground">{body}</p>
+              {/* UI only: the server enforces admin-only edits (GEN-020). */}
+              {isAdmin() && (
+                <button
+                  type="button"
+                  onClick={() => setEditing(true)}
+                  className="mt-3 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+                >
+                  <Pencil className="size-3" aria-hidden="true" />
+                  Edit help{isCustom ? " (customized)" : ""}
+                </button>
+              )}
+            </>
+          )}
         </div>
       )}
     </div>

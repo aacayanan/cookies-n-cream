@@ -1,5 +1,8 @@
 import { Children, cloneElement, isValidElement, useState } from "react";
+import { Pencil } from "lucide-react";
 import { Label } from "@/components/ui/label";
+import HelpEditor from "@/components/HelpEditor";
+import { isAdmin } from "@/lib/auth";
 import { getFieldHelp } from "@/lib/help-content";
 import { useHelpText } from "@/lib/help-api";
 
@@ -16,9 +19,12 @@ import { useHelpText } from "@/lib/help-api";
 //   </FormField>
 function FormField({ id, label, helpKey, required, error, children }) {
   const [focused, setFocused] = useState(false);
+  const [editing, setEditing] = useState(false);
   const help = helpKey ? getFieldHelp(helpKey) : null;
   // The org's edited text (GEN-019) wins over the built-in default.
-  const { text: helpText } = useHelpText(helpKey, help?.text);
+  const { text: helpText, isCustom } = useHelpText(helpKey, help?.text);
+  // UI only: the server enforces admin-only edits (GEN-020).
+  const canEdit = Boolean(help) && isAdmin();
   const isRequired = required ?? help?.required ?? false;
 
   const helpId = help ? `${id}-help` : undefined;
@@ -69,7 +75,7 @@ function FormField({ id, label, helpKey, required, error, children }) {
           id={helpId}
           data-print-hide
           className={
-            focused
+            focused && !editing
               ? "rounded-md bg-muted px-2.5 py-1.5 text-xs text-muted-foreground"
               : "sr-only"
           }
@@ -77,6 +83,31 @@ function FormField({ id, label, helpKey, required, error, children }) {
           {isRequired ? "Required. " : "Optional. "}
           {helpText}
         </p>
+      )}
+
+      {canEdit && focused && !editing && (
+        <button
+          type="button"
+          data-print-hide
+          onClick={() => setEditing(true)}
+          className="inline-flex w-fit items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+        >
+          <Pencil className="size-3" aria-hidden="true" />
+          Edit help{isCustom ? " (customized)" : ""}
+        </button>
+      )}
+
+      {canEdit && editing && (
+        <HelpEditor
+          helpKey={helpKey}
+          text={helpText}
+          isCustom={isCustom}
+          onDone={() => {
+            // The editor unmounts with focus inside it, so no blur fires.
+            setEditing(false);
+            setFocused(false);
+          }}
+        />
       )}
     </div>
   );
