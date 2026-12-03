@@ -72,6 +72,22 @@ def test_reducing_box_quantity_restores_committed_stock():
     assert inventory["inv-1"]["quantity_committed"] == 4
 
 
+def test_reducing_a_box_caps_restore_at_on_hand():
+    # Restoring must not push committed above on-hand (the C1 constraint).
+    order_items = {"oi-1": {"quantity": 5, "inventory_item_id": "inv-1"}}
+    inventory = {"inv-1": {"quantity_committed": 5, "quantity_on_hand": 5}}
+
+    deltas = ol.sync_reservations_on_box_change(
+        order_items_by_id=order_items,
+        inventory_by_id=inventory,
+        prior_box_items=[{"order_item_id": "oi-1", "quantity": 3}],
+        new_box_items=[{"order_item_id": "oi-1", "quantity": 1}],
+    )
+
+    assert deltas == {"inv-1": -2}
+    assert inventory["inv-1"]["quantity_committed"] == 5  # capped, not 7
+
+
 def test_unchanged_box_is_a_no_op():
     order_items, inventory = _reservation_setup()
     box = [{"order_item_id": "oi-1", "quantity": 2}]
@@ -217,6 +233,28 @@ def test_unsupported_action_after_shipment_raises_400():
     assert exc.value.status_code == 400
 
 
+def test_unsupported_action_before_shipment_also_raises_400():
+    # The old helper only validated the action when something had shipped.
+    order = {"status": "processing"}
+
+    with pytest.raises(OrderC4IntegrationError) as exc:
+        ol.apply_ord_014_post_shipment_billing(order, [], action="refund")
+
+    assert exc.value.code == "INVALID_ACTION"
+    assert exc.value.status_code == 400
+
+
+def test_paid_status_alone_is_not_proof_of_shipment():
+    # Payment is not shipment: no shipments and no shipped quantity means the
+    # pre-shipment branch, even if a caller passes status="paid".
+    order = {"status": "paid", "subtotal_amount": "100.00"}
+
+    result = ol.apply_ord_014_post_shipment_billing(order, [], action="cancel")
+
+    assert result["total_amount"] == "0.00"
+    assert result["incurred_shipping_cost"] == "0.00"
+
+
 # --- sync_payment_date_to_shipments (ORD-015) ----------------------------------
 
 
@@ -320,9 +358,20 @@ def test_orders_response_shape_and_shipping_totals():
     assert out["shipping_cost"] == "40.00"
     assert out["total_amount"] == "240.00"
     assert out["customer"]["name"] == "Creamery"
-    assert out["order_items"] == [
-        {"id": "oi-1", "quantity": 2, "unit_price": "100.00", "inventory": {"id": "inv-1", "name": "Quart Case"}}
+    # The C4 shipment form reads `items`.
+    assert out["items"] == [
+        {
+            "id": "oi-1",
+            "inventory_item_id": "inv-1",
+            "name": "Quart Case",
+            "sku": "",
+            "quantity": 2,
+            "unit_price": 100.0,
+        }
     ]
+    assert out["order_items"][0]["inventory"]["name"] == "Quart Case"
+    assert out["order_items"][0]["unit_price"] == "100.00"
+    assert out["order_items"][0]["fulfillment_state"] == "unshipped"
     assert out["shipment_destinations"][0]["destination_city"] == "San Diego"
 
 
@@ -333,4 +382,147 @@ def test_orders_response_without_shipments_uses_stored_shipping_cost():
 
     assert out["shipping_cost"] == "7.50"
     assert out["total_amount"] == "107.50"
-    assert out["status"] == "reserved"  # default
+    assert out["status"] == "processing"  # default stored status
+    assert out["stored_status"] == "processing"
+
+# --- compute_order_totals (ORD-006) -------------------------------------------
+
+
+def test_compute_order_totals_sums_server_side_line_costs():
+    lines = [
+        {"quantity": 2, "unit_price": "100.00"},
+        {"quantity": 1, "unit_price": "50.00"},
+    ]
+    assert ol.compute_order_totals(lines) == Decimal("250.00")
+
+
+def test_compute_order_totals_rounds_half_up():
+    assert ol.compute_order_totals([{"quantity": 1, "unit_price": "1.005"}]) == Decimal(
+        "1.01"
+    )
+
+
+# --- check_order_limit (ORD-012) ----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("status", "total", "ok"),
+    [
+        ("ok", "3000.00", True),
+        ("ok", "3000.01", False),
+        ("shaky", "500.00", True),
+        ("shaky", "500.01", False),
+        ("preferred", "3000.01", True),
+        ("preferred", "1000000.00", True),
+        ("unknown", "3000.01", False),  # deny-by-default to the neutral limit
+    ],
+)
+def test_order_limit_by_customer_status(status, total, ok):
+    allowed, _limit = ol.check_order_limit(status, total)
+    assert allowed is ok
+
+
+def test_preferred_has_no_limit():
+    _allowed, limit = ol.check_order_limit("preferred", "999999.99")
+    assert limit is None
+
+
+# --- plan_reservations (ORD-008/009/010) --------------------------------------
+
+
+def test_plan_reservations_succeeds_when_stock_is_available():
+    lines = [{"inventory_item_id": "inv-1", "quantity": 7}]
+    inventory = {"inv-1": {"quantity_on_hand": 10, "quantity_committed": 0}}
+
+    reservations, shortages = ol.plan_reservations(lines, inventory)
+
+    assert reservations == [{"inventory_item_id": "inv-1", "quantity": 7}]
+    assert shortages == []
+
+
+def test_plan_reservations_reports_available_and_eta_on_shortage():
+    lines = [{"inventory_item_id": "inv-1", "quantity": 7}]
+    inventory = {"inv-1": {"quantity_on_hand": 10, "quantity_committed": 5}}
+
+    reservations, shortages = ol.plan_reservations(
+        lines, inventory, expected_dates_by_item={"inv-1": "2026-12-10"}
+    )
+
+    assert reservations == []
+    assert shortages == [
+        {
+            "inventory_item_id": "inv-1",
+            "requested_quantity": 7,
+            "available_quantity": 5,
+            "expected_date": "2026-12-10",
+        }
+    ]
+
+
+# --- derive_order_status (display-only) ---------------------------------------
+
+
+def test_derive_order_status_is_derived_from_shipped_quantity():
+    items = [{"id": "oi-1", "quantity": 5}]
+
+    assert (
+        ol.derive_order_status("processing", items, []) == "processing"
+    )
+    assert (
+        ol.derive_order_status(
+            "processing", items, [{"order_item_id": "oi-1", "quantity": 2}]
+        )
+        == "partially_shipped"
+    )
+    assert (
+        ol.derive_order_status(
+            "processing", items, [{"order_item_id": "oi-1", "quantity": 5}]
+        )
+        == "shipped"
+    )
+    assert (
+        ol.derive_order_status(
+            "processing",
+            items,
+            [{"order_item_id": "oi-1", "quantity": 5}],
+            all_shipments_delivered=True,
+        )
+        == "delivered"
+    )
+    assert (
+        ol.derive_order_status("cancelled", items, []) == "cancelled"
+    )
+
+
+def test_modify_before_shipment_keeps_shipping_at_zero():
+    order = {
+        "status": "processing",
+        "subtotal_amount": "150.00",
+        "billed_shipping_amount": "0.00",
+    }
+
+    result = ol.apply_ord_014_post_shipment_billing(order, [], action="modify")
+
+    assert result["shipping_cost"] == "0.00"
+    assert result["total_amount"] == "150.00"
+
+
+def test_cancelled_order_response_uses_the_billed_total():
+    orders = [
+        {
+            "id": "o-1",
+            "customer_id": "c-1",
+            "status": "cancelled",
+            "subtotal_amount": "75.00",
+            "shipping_cost": "42.50",
+            "total_amount": "42.50",
+        }
+    ]
+    shipments = {
+        "o-1": [{"id": "s-1", "status": "packed", "shipping_cost": "42.50"}]
+    }
+
+    [out] = ol.build_orders_response_for_shipments(orders, {}, {}, {}, shipments)
+
+    assert out["shipping_cost"] == "42.50"
+    assert out["total_amount"] == "42.50"

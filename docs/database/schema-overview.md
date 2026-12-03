@@ -8,6 +8,8 @@ This document describes the SQL in the uploaded repository, not a live database 
 
 A newly initialized database on the merged revision runs `01_schema.sql` followed by `02_20261202_c1_schema_expansion.sql`. Docker only runs init scripts on an empty data directory; an existing volume may still be on the baseline. Update this snapshot after later schema changes merge. No schema changes or deployment are part of this ticket.
 
+**Update 12/02/26 (C3 — order entry):** `backend/db/init/04_20261202_c3_orders.sql` adds the order dates, shipping type, server-computed totals and payment milestone to `orders`, plus the `inventory_reservations` and `order_payments` tables and the `reservation_status` enum. Those are documented in the sections below. The C4 shipment-catalogue tables (`regions`, `shipping_methods`, `shipping_vendors`, `shipping_rates`, `shipment_boxes`, `shipment_box_items`, `shipment_loss_damage`) live in `03_20261202_c4_shipments.sql` and the project notebook.
+
 ## 1. Current ER diagram (after #15)
 
 Each line is an actual foreign key, labeled with the child column. `||` means exactly one; `|o` means zero or one; `o{` means zero or many. Solid lines indicate identifying relationships (the shared user/profile primary key); dashed lines are non-identifying. `PK`, `FK`, and `UK` mark primary, foreign, and single-column unique keys. Composite uniqueness and exact numeric precision are listed in the dictionary.
@@ -427,6 +429,15 @@ Stores customer orders and their workflow status. [Table definition](https://git
 | `created_by` | `uuid` | No | FK → `profiles.id`; `SET NULL` |
 | `created_at` | `timestamptz` | Yes | Default `now()` |
 | `updated_at` | `timestamptz` | Yes | Default `now()` |
+| `requested_shipping_type` | `text` | No | Requested shipping type (C3, ORD-005) |
+| `requested_receipt_date` | `date` | No | Desired receipt date (C3, ORD-005) |
+| `expected_ship_date` | `date` | No | Expected ship date (C3, ORD-005) |
+| `subtotal_amount` | `numeric(12,2)` | Yes | Default `0`; check `>= 0`; server sum of line totals (ORD-006) |
+| `shipping_cost` | `numeric(12,2)` | Yes | Default `0`; check `>= 0`; incurred shipping, sum of the shipments (ORD-006) |
+| `billed_shipping_amount` | `numeric(12,2)` | Yes | Default `0`; check `>= 0`; shipping already billed (ORD-014) |
+| `shipping_adjustment_amount` | `numeric(12,2)` | Yes | Default `0`; incurred minus billed (positive = charge due, negative = refund) |
+| `total_amount` | `numeric(12,2)` | Yes | Default `0`; check `>= 0`; subtotal plus shipping (ORD-006) |
+| `payment_received_at` | `timestamptz` | No | Latest payment date, mirrored to the order's shipments (ORD-015) |
 
 ### `order_items`
 
@@ -445,6 +456,37 @@ Stores the inventory items, quantities and prices on each order. [Table definiti
 
 **Table constraints:**
 - `unique (order_id, inventory_item_id)`
+
+### `inventory_reservations`
+
+The auditable per-line stock claim an order holds (C3, ORD-010). The atomic counter remains `inventory_items.quantity_committed`; this table records how much each order line reserved and how much a shipment has consumed.
+
+| Column | Type | Required | Keys, defaults and constraints |
+| --- | --- | --- | --- |
+| `id` | `uuid` | Yes | PK; Default `gen_random_uuid()` |
+| `order_id` | `uuid` | Yes | FK → `orders.id`; `CASCADE` |
+| `order_item_id` | `uuid` | Yes | FK → `order_items.id`; `CASCADE`; Unique (one reservation per line) |
+| `inventory_item_id` | `uuid` | Yes | FK → `inventory_items.id`; `RESTRICT` |
+| `quantity` | `integer` | Yes | Check `quantity > 0` |
+| `consumed_quantity` | `integer` | Yes | Default `0`; check `0 <= consumed_quantity <= quantity` |
+| `status` | `reservation_status` | Yes | Default `'active'` |
+| `released_at` | `timestamptz` | No | Set when the reservation is released |
+| `created_at` | `timestamptz` | Yes | Default `now()` |
+| `updated_at` | `timestamptz` | Yes | Default `now()` |
+
+### `order_payments`
+
+One row per recorded payment (C3, ORD-015). DEC-009's accounting detail remains open, so the table records the date and amount without allocating them.
+
+| Column | Type | Required | Keys, defaults and constraints |
+| --- | --- | --- | --- |
+| `id` | `uuid` | Yes | PK; Default `gen_random_uuid()` |
+| `order_id` | `uuid` | Yes | FK → `orders.id`; `CASCADE` |
+| `amount` | `numeric(12,2)` | Yes | Check `amount >= 0` |
+| `received_on` | `date` | Yes | — |
+| `notes` | `text` | No | — |
+| `recorded_by` | `uuid` | No | FK → `profiles.id`; `SET NULL` |
+| `created_at` | `timestamptz` | Yes | Default `now()` |
 
 ### `shipments`
 
@@ -566,6 +608,7 @@ Records stock increases, shipments and adjustments for audit history. [Table def
 | `inventory_movement_type` | `receipt`, `shipment`, `adjustment` | [SQL](https://github.com/aacayanan/cookies-n-cream/blob/081649b/backend/db/init/02_20261202_c1_schema_expansion.sql#L35-L39) |
 | `inventory_disposition` | `shipped`, `defective`, `spoilage` | [SQL](https://github.com/aacayanan/cookies-n-cream/blob/081649b/backend/db/init/02_20261202_c1_schema_expansion.sql#L43-L47) |
 | `planned_receipt_status` | `planned`, `received`, `cancelled` | [SQL](https://github.com/aacayanan/cookies-n-cream/blob/081649b/backend/db/init/02_20261202_c1_schema_expansion.sql#L50-L54) |
+| `reservation_status` | `active`, `released`, `consumed` | [SQL](../../backend/db/init/04_20261202_c3_orders.sql) |
 
 ## 4. Local PostgreSQL vs. historical Supabase
 

@@ -265,6 +265,63 @@ def test_admin_can_create_a_shipment(client, auth, fake_db):
     assert response.get_json()["data"]["id"] == "ship-1"
 
 
+def test_create_shipment_records_the_stock_movement_without_a_reservation(
+    client, auth, fake_db
+):
+    """A pre-C3 order has no reservation; shipping it must still succeed.
+
+    This is the regression behind "Unable to create shipment": the old
+    consumption helper raised when `quantity_committed` was 0, which the route
+    reported as a 502. The physical stock movement is written either way.
+    """
+    headers = auth(role="admin")
+    fake_db["shipment_rows"] = [shipment_row()]
+    # The default fake order line has no `reservation_remaining`, i.e. the
+    # legacy/unreserved case.
+    response = client.post(
+        "/api/shipments",
+        json={"order_id": "order-1", "boxes": [VALID_BOX]},
+        headers=headers,
+    )
+
+    assert response.status_code == 201
+    sqls = [sql.lower() for sql in transaction_sql(fake_db)]
+    assert any("apply_inventory_movement" in sql for sql in sqls)
+    assert any(
+        "'shipment'::public.inventory_movement_type" in sql for sql in sqls
+    )
+
+
+def test_create_shipment_consumes_a_reservation_when_present(client, auth, fake_db):
+    headers = auth(role="admin")
+    fake_db["shipment_rows"] = [shipment_row()]
+    fake_db["order_item_rows"] = [
+        {
+            "id": "oi-1",
+            "order_id": "order-1",
+            "inventory_item_id": "inv-1",
+            "quantity": 10,
+            "unit_price": 100.0,
+            "already_shipped": 0,
+            "reservation_remaining": 10,
+        }
+    ]
+
+    response = client.post(
+        "/api/shipments",
+        json={"order_id": "order-1", "boxes": [VALID_BOX]},
+        headers=headers,
+    )
+
+    assert response.status_code == 201
+    sqls = [sql.lower() for sql in transaction_sql(fake_db)]
+    assert any(
+        "quantity_committed = greatest(quantity_committed - %s, 0)" in sql
+        for sql in sqls
+    )
+    assert any("update inventory_reservations" in sql for sql in sqls)
+
+
 # --- SHP-007: querying shipments ---------------------------------------------
 
 
