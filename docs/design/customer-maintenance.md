@@ -1,4 +1,4 @@
-# Notice: the formatting changed and messed up the look from when I was editing on notepad to github, so to see what's intended, just download the raw file for now.
+# Notice: the formatting transition to github changed and messed up the look of the ASCII stuff I was making from when I was editing on notepad, so to see the intended ASCII for 2 and 3, just view through edit.
 
 # Customer Maintenance: Wireframes and States
 
@@ -10,11 +10,17 @@
 
 
 List --search--> Filtered list --no matches--> "No results"
+
 List/Filtered --New--> Create form --Save--> Detail
+
 List/Filtered --click row--> Detail --Edit--> Edit form --Save--> Detail
+
 Create/Edit --Save invalid--> Validation errors (stay on form)
+
 Create/Edit --Save fails--> Server error (stay on form, data kept)
+
 Create --Cancel--> List        Edit --Cancel--> Detail
+
 (Cancel with unsaved changes asks: Keep editing / Discard)
 
 
@@ -23,16 +29,15 @@ Create --Cancel--> List        Edit --Cancel--> Detail
 ## 2\. List and search
 
 
-+----------------------------------------------------------+
-| Customers                              \[ + New customer ] |
-| Search by name: \[ O%-Bri\_\_\_\_\_\_\_\_\_ ] \[Search] \[Clear]      |
-| Wildcards: % = any characters (syntax TBC, see Q1)        |
-|-----------------------------------------------------------|
-| Name                  | Status    | Billing city | Ship city
-| O'Neil-Brian, Jane    | preferred | San Diego    | San Diego
-| Smith-Jones, Alex     | OK        | Austin       | Dallas
-| Rivera, Sam           | shaky     | Denver       | Denver
-+----------------------------------------------------------+
++--------------------------------------------------------------+
+| Customers                              \[ + New customer ]   |
+| Search by name: \[ O%-Bri_________] \[Search] \[Clear]       |
+|--------------------------------------------------------------|
+| Name                  | Status    | Billing city | Ship city |
+| O'Neil-Brian, Jane    | preferred | San Diego    | San Diego | 
+| Smith-Jones, Alex     | OK        | Austin       | Dallas    |
+| Rivera, Sam           | shaky     | Denver       | Denver    |
++--------------------------------------------------------------+
 
 
 * Click a name to open the detail view.
@@ -47,19 +52,19 @@ Create --Cancel--> List        Edit --Cancel--> Detail
 
 +----------------------------------------------------------+
 | New customer   (Edit customer when editing)              |
-| First name \*  \[ \_\_\_\_\_\_\_\_\_\_\_\_ ]                           |
-| Last name \*   \[ \_\_\_\_\_\_\_\_\_\_\_\_ ]  (hyphens OK)             |
-| Status \*      ( ) preferred  ( ) OK  ( ) shaky           |
+| First name \*  \[____________]                           |
+| Last name \*   \[____________]  (hyphens OK)             |
+| Status \*      ( ) preferred  ( ) OK  ( ) shaky          |
 |                                                          |
 | Billing address                                          |
-|  Street \* \[ \_\_\_\_\_\_\_\_\_\_\_\_\_\_ ]  City \* \[ \_\_\_\_\_\_\_\_ ]        |
-|  State \* \[ \_\_\_\_ ]  Postal code \* \[ \_\_\_\_\_ ]               |
+|  Street \* \[______________]  City * \[________]         |
+|  State \* \[____]  Postal code \* \[_____]               |
 |                                                          |
-| Shipping address   \[x] Same as billing                   |
-|  Street \* \[ \_\_\_\_\_\_\_\_\_\_\_\_\_\_ ]  City \* \[ \_\_\_\_\_\_\_\_ ]        |
-|  State \* \[ \_\_\_\_ ]  Postal code \* \[ \_\_\_\_\_ ]               |
+| Shipping address   [x] Same as billing                   |
+|  Street \* \[______________]  City \* \[________]        |
+|  State \* \[____]  Postal code \* \[_____]               |
 |                                                          |
-|                         \[ Cancel ]  \[ Save customer ]    |
+|                         [ Cancel ]  [ Save customer ]    |
 +----------------------------------------------------------+
 
 
