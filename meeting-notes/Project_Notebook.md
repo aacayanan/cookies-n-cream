@@ -4,18 +4,18 @@
 ### GitHub Repository: https://github.com/aacayanan/cookies-n-cream
 ## Submission Checklist
 
-- [ ] Cover page completed
-- [ ] Signature page completed
-- [ ] Project plan documented
-- [ ] Development estimate updated
-- [x] Labor-hour estimate updated
-- [x] Requirements updated
-- [ ] Design artifacts included
-- [ ] Code and test artifacts included
-- [x] Risk status updated
-- [ ] Independent system test documented
-- [x] Team timesheets updated
-- [ ] At least five optional review items included for an overall teamwork grade of A
+- [x] Cover page completed (final milestone, 12/03/26)
+- [x] Signature page completed
+- [x] Project plan documented (final status in §4.b)
+- [x] Development estimate updated (estimated vs. measured size, §4.a)
+- [x] Labor-hour estimate updated (reconciled to 83 itemized hours, §5 and §11)
+- [x] Requirements updated (final status, class-requirement coverage, §6)
+- [x] Design artifacts included (UML component architecture, ERD, database dictionary, UI prototypes, `docs/design/`)
+- [x] Code and test artifacts included (§8 unit/integration tests, §10 system test)
+- [x] Risk status updated (all risks dispositioned; new final-phase risks R-012–R-020, §9)
+- [x] Independent system test documented (§10.a–10.c complete; 10.d records the team's final system-test execution — see the provenance note in §10.d)
+- [x] Team timesheets updated (final timecard, §11)
+- [x] At least five optional review items included (eight completed — see the Optional-Item Tracker)
 
 ---
 
@@ -23,7 +23,7 @@
 
 ### Deliverable Milestone
 
-**Milestone:**  Initial Project Plan and Requirements Specification
+**Milestone:**  Final Project Notebook (initial tracking capability delivered)
 
 ### Project
 
@@ -43,7 +43,7 @@
 
 ### Report Date
 
-**Date:**  10/29/2026
+**Date:**  12/03/2026
 
 ---
 
@@ -99,7 +99,7 @@
 
 - **Database:** PostgreSQL, locally hosted through Docker Compose (update 12/01/26 — migrated off Supabase; see DEC-005 in `meeting-notes/DECISIONS.md`)
 - **Version:** PostgreSQL 17 (`postgres:17-alpine` image in `docker-compose.yml`)
-- **Hosting/deployment model: ** Everything runs locally: the database is a Docker Compose `db` service (schema auto-applies from `backend/db/init/01_schema.sql`), and the frontend and Flask backend run locally. The class deliverable is local-only; no deployment is planned.
+- **Hosting/deployment model: ** Everything runs locally: the database is a Docker Compose `db` service (all ten migrations in `backend/db/init/` auto-apply in filename order on a fresh volume), and the frontend and Flask backend run as Compose services or locally. The class deliverable is local-only; no deployment is planned. **Final environment (12/03/26):** `docker compose up --build` brings up Postgres 17, Flask on port 5000 and Vite on 5173; `make demo` resets and seeds the six-month demo dataset. On the development host, macOS AirPlay owns `127.0.0.1:5000`, so the API is reached at `192.168.64.2:5000`.
 
 #### Rationale for Selection
 
@@ -155,6 +155,21 @@ Select one method discussed in class:
 | Testing and utilities                 | Test cases, validation, error handling, and helper functions                      | Medium                       |            900 | LOC  | Includes initial functional and integration testing                                     |
 | **Total**                             |                                                                                   |                              |       **8900** |      |                                                                                         |
 
+#### Final Measured Size (12/03/26)
+
+The estimate was measured against the delivered build (`main` at `03eb5ec`) with `wc -l`, excluding `node_modules`, the Python virtual environment, generated files, and third-party libraries. Production lines are hand-written source only; test lines are listed separately because the original estimate treated testing as one small component (900 LOC).
+
+| Layer | Files / area | Measured LOC | Original estimate | Variance |
+| --- | --- | ---: | ---: | ---: |
+| Frontend (production) | `frontend/src/**/*.js(x)`, excluding `*.test.js` and `index.css` | 11,629 | 1,800 (interface) + 800 (auth/roles) = 2,600 | +9,029 |
+| Backend (production) | `app.py`, `auth_store.py`, `ticket_routes.py`, `ticket_store.py`, `dashboard_logic.py`, `order_logic.py`, `shipment_logic.py`, `db/connection.py` | 6,885 | 1,800 (API) + 1,600 (orders/inventory) + 1,300 (shipments/tickets) = 4,700 | +2,185 |
+| Database | `backend/db/init/*.sql` (10 migrations; 32 tables, 13 enums) plus 300 lines of rollback SQL | 1,695 | 700 | +995 |
+| **Production total** | Frontend + backend + schema | **20,209** | **8,000** (2,600 + 4,700 + 700) | **+12,209 (+153%)** |
+| Tests (production-supporting) | `backend/tests/*.py` + `conftest.py` (7,272); frontend `*.test.js` (335) | 7,607 | 900 | +6,707 |
+| **All code** | Production + tests | **27,816** | **8,900** | **+18,916 (+212%)** |
+
+**Result:** the delivered system is roughly **2.5× the estimated production size** (3.1× counting tests). The overrun is concentrated in the frontend (a 25-route, fully wired SPA rather than the estimated set of basic pages), the four later schema migrations (C1, C3, C4, C5), and the C6 print/help/report surface, none of which were fully scoped in the initial estimate. Test code grew 8.5× because the team added an offline 455-case pytest suite and a 39-case frontend suite instead of the estimated 900 lines. Section 12 analyzes the causes and the lessons.
+
 ### 4.b. Schedule
 
 **Scheduling tool:**  GitHub Workspace
@@ -167,25 +182,31 @@ Select one method discussed in class:
 | 1.1    | Project planning   | Confirm scope, requirements, and user flow                                 | Alex / Alex         | Week 1        | 2 days   | None           | 1.2, 1.3     |       x        | Completed       |
 | 1.2    | Design             | Create dashboard, navigation, and main screen designs                      | Matthew             | Week 1        | 5 days   | 1.1            | 1.4          |       x        | Completed       |
 | 1.3    | Technical setup    | Configure React, Flask, Supabase, GitHub Workspace, and local envrionments | Tony / Nico         | Week 1        | 5 days   | 1.1            | 1.4          |       x        | Completed       |
-| 1.4    | Core development   | Implement navigation, login, user roles, and dashboard                     | Aaron / Tony        | Week 2        | 5 days   | 1.2, 1.3       | 1.5          |                | In progress     |
-| 1.5    | Core workflow      | Implement customer creation, order entry, and inventory checking           | Tony / Nico         | Week 3        | 7 days   | 1.4            | 1.6          |                | In progress     |
-| 1.6    | Tracking ffeatures | Implement shipping tracking, activity logs, and trouble tickets            | Alex / Tony         | Week 4        | 7 days   | 1.5            | 1.7          |                | Not started     |
-| 1.7    | Testing            | Create and execute test cases, fix defects, and verify requirements        | Patricia            | Week 5        | 5 days   | 1.6            | 1.8          |                | In progress     |
-| 1.8    | Finalization       | Complete documentation, final corrections, and demonstration preparation   | Aaron / All members | Week 6        | 5 days   | 1.7            | None         |                | Not started     |
+| 1.4    | Core development   | Implement navigation, login, user roles, and dashboard                     | Aaron / Tony        | Week 2        | 5 days   | 1.2, 1.3       | 1.5          |                | Completed (12/03/26) |
+| 1.5    | Core workflow      | Implement customer creation, order entry, and inventory checking           | Tony / Nico         | Week 3        | 7 days   | 1.4            | 1.6          |                | Completed (12/02/26) |
+| 1.6    | Tracking ffeatures | Implement shipping tracking, activity logs, and trouble tickets            | Alex / Tony         | Week 4        | 7 days   | 1.5            | 1.7          |                | Completed (12/03/26) |
+| 1.7    | Testing            | Create and execute test cases, fix defects, and verify requirements        | Patricia            | Week 5        | 5 days   | 1.6            | 1.8          |                | Completed (12/03/26) |
+| 1.8    | Finalization       | Complete documentation, final corrections, and demonstration preparation   | Aaron / All members | Week 6        | 5 days   | 1.7            | None         |                | Completed (12/03/26) |
 
 #### Critical Path
 
 **Critical-path tasks:**  1.1 -> 1.3 -> 1.4 -> 1.5 -> 1.6 -> 1.7 -> 1.8
 **Expected project duration:**  Approximately six weeks
-**Schedule constraints:**  Team members class and work schedules, time required to learn the technology stack, dependency on database and backend setup, testing time, and possible changes to project requirements.
+**Actual project duration:**  Approximately twelve weeks (09/10/26 – 12/03/26)
+**Schedule constraints:**  Team members class and work schedules, time required to learn the technology stack, dependency on database and backend setup, testing time, and possible changes to project requirements. The largest actual constraint was the mid-project Supabase-to-local-Postgres migration (DEC-005), which invalidated part of the authentication and data work and added roughly one week.
 
-#### Progress Against Plan
+#### Progress Against Plan (Final — 12/03/26)
 
-| Measure       |                           Planned |                     Actual to date | Variance | Notes                                                                                        |
-| ------------- | --------------------------------: | ---------------------------------: | -------: | -------------------------------------------------------------------------------------------- |
-| Software size |            Approximately 8900 LOC |                   Not measured yet |      N/A | Initial estimate from the software size section                                              |
-| Labor hours   | To be tracked by each team member |                          76 hours |      N/A | Tracked in §11 Team Timesheets; as of 12/03/26 (includes C3 order entry, dashboard work, and inventory flavor cards) |
-| Schedule      |     Six week development schedule | Planning and setup are in progress |      TBD | Frontend and backend setup, requirements, testing, design, database tasks have been assigned |
+The table below is the required comparison of planned performance to actual performance. Section 12.a analyzes each variance and its cause.
+
+| Measure | Planned | Actual | Variance | Explanation |
+| --- | --- | --- | --- | --- |
+| Software size | ~8,900 LOC | 20,209 production LOC + 7,607 test LOC | +12,209 production (+153%) over the 8,000 production estimate; +212% including tests | The estimate omitted the C1/C3/C4/C5 migrations, the full wired SPA, and the C6 print/help/report surface. Test code grew 8.5× over the 900-line allowance. |
+| Labor hours | 280 estimated | 83 itemized | −197 (−70%) | Each activity finished in fewer logged hours than estimated, but the itemized log covers only the hours team members recorded; the size overrun and twelve-week duration show the estimate was low, not that the work was easy. The estimate assumed a smaller system. |
+| Schedule | 6 weeks (Week 1–6 WBS) | ~12 weeks (09/10 – 12/03) | +6 weeks | Setup and planning ran 9/10–10/29; implementation concentrated 11/22–12/03. The mid-project database migration, the decision round (D1), and the security foundation (A1/A2/B1) consumed the slip. |
+| Scope (class requirements) | 85 class requirements + 11 team REQs | 85 class requirements traced: 44 Met, 41 Partial, 0 Missing | 41 partial | The functional modules are complete end-to-end; the partials are concentrated in inventory write/maintenance surfaces, a few shipment lifecycle timestamps, and polish items (print/help coverage, invoice completeness). Details in §6.b and §9. |
+| Quality | Defects resolved before delivery; automated regression coverage | 455 backend + 39 frontend tests passing; lint clean; production build clean; 10 risks closed/resolved, 11 open (none blocking delivery) | — | The automated suite is the strongest quality signal; the open risks are documented in §9 with dispositions. |
+| Process | JAD/prototype-driven, six-week plan | Decision log (DEC-002–DEC-023), 50 merged PRs, feature branches, review gates | — | The team adopted an explicit decision-record practice and PR-per-ticket workflow instead of formal JAD sessions; prototypes exist as sketches and wired screens, but no JAD session minutes were recorded. |
 
 ---
 
@@ -196,15 +217,15 @@ Select one method discussed in class:
 
 | WBS ID / Task                               | Team member or role      | Estimated hours | Actual hours | Remaining hours | Notes                                                                           |
 | ------------------------------------------- | ------------------------ | --------------: | -----------: | --------------: | ------------------------------------------------------------------------------- |
-| 1.1 Scope, requirements, and user flow      | Aaron / Alex             |              20 |            2 |              18 | Includes project scope and requirements organization; D1 decisions (11/28/26)   |
-| 1.2 Screen and dashboard design             | Matthew / Nico            |              20 |            7 |              13 | Includes dashboard, navigation, and main-screen designs                         |
-| 1.3 Technical and repository setup          | Tony / Nico / Marcos / Aaron |          40 |           11 |              29 | Includes React, Flask, Supabase, GitHub Workspace, and configuration management |
-| 1.4 Login, roles, navigation, and dashboard | Aaron / Tony             |              45 |           18 |              27 | Initial frontend and backend integration; B1 RBAC + invitation flow (12/01/26); A1 endpoint auth (11/28/26); real-data dashboard and redesign (12/03/26) |
-| 1.5 Customer, order, and inventory features | Tony / Nico / Aaron      |              50 |           12 |              38 | Includes customer records, order entry, and inventory checking; C1 schema foundations and C2 customers module, plus C3 order entry (~4 h, 12/02/26); inventory flavor cards (12/03/26) |
-| 1.6 Shipment tracking and trouble tickets   | Alex / Tony              |              40 |           10 |              30 | Includes activity logs and issue tracking; C4 shipments module (12/02/26); TKT-009 ticket-page print (12/03/26) |
-| 1.7 Test planning and execution             | Patricia / Aaron         |              35 |            8 |              27 | Includes test cases, requirements coverage, and defect testing                  |
-| 1.8 Documentation and final demonstration   | Aaron / All members      |              30 |            0 |              30 | Includes project documentation and presentation preparation                     |
-| **Total**                                   |                          |         **280** |       **68** |         **212** | Actuals rolled up from §11 Team Timesheets as of 12/03/26                        |
+| 1.1 Scope, requirements, and user flow      | Aaron / Alex             |              20 |            2 |              18 | Project scope and requirements organization; D1 decisions (11/28/26)   |
+| 1.2 Screen and dashboard design             | Matthew / Nico            |              20 |            7 |              13 | Dashboard, navigation, and main-screen designs; customer-maintenance wireframes (5 h, 12/03/26) |
+| 1.3 Technical and repository setup          | Tony / Nico / Marcos / Aaron |          40 |         11.5 |            28.5 | React, Flask, Supabase, Docker, GitHub; includes the local-Postgres migration (DEC-005) |
+| 1.4 Login, roles, navigation, and dashboard | Aaron / Tony             |              45 |         17.5 |            27.5 | Initial frontend/backend integration; B1 RBAC + invitation flow (12/01/26); A1 endpoint auth (11/28/26); real-data dashboard and redesign (12/03/26) |
+| 1.5 Customer, order, and inventory features | Tony / Nico / Aaron      |              50 |         17.5 |            32.5 | Customer records, order entry, inventory checking; C1 schema, C2 customers, C3 orders (~4 h), inventory flavor cards; includes 3 h of C6 invoice/help/report work apportioned here |
+| 1.6 Shipment tracking and trouble tickets   | Alex / Tony              |              40 |         14.5 |            25.5 | C4 shipments (12/02/26); C5 tickets (Nico, 6 h); TKT-009 print (12/03/26); includes 4 h of C6 shipment/ticket reports apportioned here |
+| 1.7 Test planning and execution             | Patricia / Aaron         |              35 |            9 |              26 | Test cases, requirements coverage, defect testing, integration results |
+| 1.8 Documentation and final demonstration   | Aaron / All members      |              30 |            4 |              26 | Database documentation/ERD refresh, notebook updates, demonstration preparation |
+| **Total**                                   |                          |         **280** |        **83** |         **197** | Reconciled from the itemized §11 activity log (76 h) plus Marco's 7 h C6 entry; the 7 h is apportioned 3 h/4 h across 1.5/1.6 in this table |
 
 ---
 
@@ -233,7 +254,15 @@ The initial delivery will focus on the basic user flow, dashboard, authenticatio
 
 **Update (12/02/26, ticket C2 — Customers):** The Customers module is live end-to-end against the local Postgres (REQ-005, UC-04, ORD-002). Five org-scoped routes cover list/detail/create/update/delete: both roles read their own organization's customers, while create/update/delete are admin-only (DEC-002). Each customer stores a `preferred`/`ok`/`shaky` status plus separate shipping and billing address rows; names are free text stored verbatim, so hyphenated components survive (GEN-013, e.g. "Mary-Jane Smith-Lee"). Validation requires a name and shipping address line 1, restricts status to the enum values, and format-checks an optional email (GEN-010); billing defaults to shipping. Search uses the DEC-020 syntax — `*` any run and `?` one character, with literal `%`/`_` escaped — translated to a bound `ILIKE` across name, email, and phone (GEN-014, UT-028). Deletes are hard deletes and return 409 when an order references the customer. The previously mock-only `Customers`/`CustomerNew`/`CustomerDetail` pages now read and write the API through `frontend/src/lib/customers-api.js`; the placeholder data module was removed, and Add/Edit/Delete are hidden for members (the backend enforces regardless). 105 pytest cases pass offline (1 skipped: the real-Postgres schema check); the CRUD, validation, search, RBAC, 409, and 503 paths were also exercised against the live database.
 
+
+
+
+
 **Update (11/22/26):** Data endpoints are now enforced server-side: a `login_required` decorator on the backend verifies the `Authorization: Bearer` token against Supabase Auth and rejects unauthenticated, invalid, or expired requests with 401 (`/api/health`, `/api/login`, and `/api/signup` remain public). The `/api/inventory` table-name mismatch was fixed (`inventory_items`), and CORS is restricted to a configurable origin allowlist (`CORS_ORIGINS`). This closes the API-side halves of risks R-002 and R-005.
+
+**Final update (12/03/26, tickets C5 and C6 — Trouble tickets, reports, print and help):** The last two increments are live end-to-end. **C5** completes the trouble-ticket subsystem (REQ-009, UC-08, TKT-001–TKT-009): manual internal and customer-facing tickets with distinct reporters, the reported/detected/resolved dates and free-text resolution, the open → being worked → closed lifecycle, the admin-maintained typical-problem and recommended-action lists, query filters for customer, problem type, status, reported date and resolved date, and automatic ticket creation from inventory defects/spoilage and shipment loss/damage (order shortages raise a user-requested ticket per ORD-011). **C6** adds the cross-cutting delivery surface: print/preview with report headers (GEN-017/018), server-stored context-sensitive help that admins can edit (GEN-019–022), user-maintained field value lists on F4/Alt+↓ (GEN-012), admin-maintained validation parameters (GEN-011), and the outstanding-invoices, inventory-disposition, shipment-status and ticket reports with an Excel-importable CSV export (ORD-016, INV-010, SHP-012–014, TKT-009–013). The demo seed was rebuilt as a one-command, six-month presentation dataset (`make demo`, PR #50), the dashboard was redesigned with real KPIs and a trend chart, and the landing/login pages received final artwork.
+
+**Final system-test status (12/03/26):** 455 backend pytest cases and 39 frontend vitest cases pass, `npm run lint` is clean, and `npm run build` succeeds. Live execution against the Docker stack (Postgres 17 + Flask + Vite with the demo dataset) returned 200 for every implemented read/report endpoint in 11–54 ms, 401 for tokenless and bad-credential requests, 403 for a member's admin-only request, and 401 after logout. The audit also established the remaining requirement gaps recorded in §6.b and §9: **inventory has no write/maintenance surface** (no item create/retire, no planned-receipt create/receive, committed stock not shown, flavor/container-size lists not admin-editable), **shipment `shipped_at`/`delivered_at` are never written by the API** (so shipment-date search and the "shipped" column of the report are blank, and the ready-to-ship report cannot populate from real orders because no order reaches `ready_to_ship`), and several polish items remain (order-form shipping is a $0 placeholder, the printed order is not invoice-complete, reshipment and catalogue-edit UI controls are missing, and print/help coverage is not yet every screen).
 
 
 #### Performance-Related Requirements
@@ -270,19 +299,52 @@ The following performance requirements are preliminary and may be refined during
 
 #### Requirements Summary and Allocation
 
-| Requirement ID | Functional area / feature / use case                | Requirement                         | Allocation (Hardware/System Software/Application Software/User Process) | Increment/evolution | Priority    | Status |
-| -------------- | --------------------------------------------------- | ----------------------------------- | ----------------------------------------------------------------------- | ------------------- | ----------- | ------ |
-| REQ-001        | User account invitation and onboarding              | Application Software / User Process | Sprint 1                                                                | High                | Implemented (B1, 12/01/26) |        |
-| REQ-002        | Secure login and logout                             | Application Software                | Sprint 1                                                                | Critical            | In progress |        |
-| REQ-003        | Role-based access for administrators and members    | Application Software                | Sprint 1                                                                | Critical            | Implemented (B1, 12/01/26) |        |
-| REQ-004        | Dashboard and navigation                            | Application Software                | Sprint 1                                                                | Critical            | In progress |        |
-| REQ-005        | Customer creation and customer viewing              | Application Software / User Process | Sprint 1                                                                | High                | Implemented (C2, 12/02/26) |        |
-| REQ-006        | Order entry and order status management             | Application Software / User Process | Sprint 2                                                                | Critical            | Implemented (C3) |        |
-| REQ-007        | Inventory checking and updating                     | Application Software / User Process | Sprint 2                                                                | Critical            | Proposed    |        |
-| REQ-008        | Shipment tracking and activity logs                 | Application Software / User Process | Sprint 2                                                                | High                | Implemented (C4 + C3, 12/02/26) |        |
-| REQ-009 | Trouble-ticket creation and tracking | Application Software / User Process | Sprint 3 | High | Implemented (C5, 12/02/26) | |
-| REQ-010        | Administrative metrics and account management       | Application Software                | Later increment                                                         | Medium              | Proposed    |        |
-| REQ-011        | Data validation, error handling, and basic security | Application Software                | Sprint 1 and later increments                                           | Critical            | In progress |        |
+| Requirement ID | Functional area / feature / use case | Requirement | Allocation (Hardware/System Software/Application Software/User Process) | Increment/evolution | Priority | Final status (12/03/26) |
+| --- | --- | --- | --- | --- | --- | --- |
+| REQ-001 | User account invitation and onboarding | Member accepts a 7-day single-use invitation; admin creates/inspects them | Application Software / User Process | Sprint 1 (B1) | High | **Implemented** — `POST /api/invitations`, accept endpoint, `/accept-invite`, admin Invitations page |
+| REQ-002 | Secure login and logout | Password sign-on validated server-side; explicit logout revokes the session; idle timeout | Application Software | Sprint 1 (A1/A2/B1) | Critical | **Implemented** — bcrypt, opaque session tokens, durable revocation, DEC-004 timeout |
+| REQ-003 | Role-based access for administrators and members | Stored role + org determines visible records and allowed actions | Application Software | Sprint 1 (B1) | Critical | **Implemented** — per-request profile load, `require_role`, org scoping |
+| REQ-004 | Dashboard and navigation | One landing view with business counts, recent activity and alerts; one-click navigation | Application Software | Sprint 1; reworked 12/03 | Critical | **Implemented** — `GET /api/dashboard`, KPI cards, trend chart, recent orders |
+| REQ-005 | Customer creation and customer viewing | Admin-maintained customer master with status and separate addresses | Application Software / User Process | Sprint 1 (C1/C2) | High | **Implemented** — org-scoped CRUD, wildcard search, address freeze |
+| REQ-006 | Order entry and order status management | Multi-line orders, server totals, stock checks/reservations, limits, payments, cancel | Application Software / User Process | Sprint 2 (C3) | Critical | **Implemented** — with the ORD-006 invoice-completeness caveat noted below |
+| REQ-007 | Inventory checking and updating | Track available vs. committed stock, planned receipts, dispositions, and maintain the item catalogue | Application Software / User Process | Sprint 2 (C1 + C6) | Critical | **Partial** — tracking, reservations, removals/dispositions, reports and defect/spoilage tickets are live; item create/retire, planned-receipt management, committed-stock display and movement-log UI are not |
+| REQ-008 | Shipment tracking and activity logs | Boxes, methods/vendors/rates, loss/damage, reshipment, retention, status reports | Application Software / User Process | Sprint 2 (C4 + C3) | High | **Partial** — all structures and flows are live; the API does not stamp `shipped_at`/`delivered_at`, the ready-to-ship report cannot populate from real orders, and reshipment/catalogue edits lack UI controls |
+| REQ-009 | Trouble-ticket creation and tracking | Internal and customer-facing tickets, lifecycle, query, reports, export, cross-module creation | Application Software / User Process | Sprint 3 (C5/C6) | High | **Implemented** — TKT-001–TKT-013, except the open-ticket report lacks date-reported/date-closed grouping |
+| REQ-010 | Administrative metrics and account management | Dashboard metrics and account administration | Application Software | Later increment | Medium | **Partial** — dashboard metrics and invitations are live; deactivate/role-change account administration is not |
+| REQ-011 | Data validation, error handling, and basic security | Validate on entry, honest errors, maintained parameters, basic security | Application Software | Sprint 1 and later increments | Critical | **Implemented** — server/client validation, maintainable limits and invoice terms, value lists, help, 401/403/409/503 mapping |
+
+#### Class Requirement Coverage (Final Audit)
+
+The class document was transcribed into 85 auditable requirement IDs in `meeting-notes/ICE_TRACK_AGENT_AUDIT_BRIEF.md` and traced against the delivered build on 12/03/26. The full evidence matrix is `docs/audit/requirements-traceability.csv` (105 rows, rebuilt during the 12/03 final audit; it is a local working file, excluded from version control by `docs/audit/*`). The summary below is self-contained. "Met" means the requirement is implemented end-to-end and verified; "Partial" means the core capability exists but a named clause is missing; "Missing" means no implementation.
+
+| Source area | IDs | Met | Partial | Missing | Principal partials |
+| --- | --- | ---: | ---: | ---: | --- |
+| General (GUI, security, timeout, names, printing, help, navigation, cancellation) | GEN-001–GEN-032 | 15 | 17 | 0 | GUI is a SPA rather than movable windows; 5-second commit target unmeasured; idle interval not user-configurable; print/help not on every screen; entry-sequence control is per-form only; form cancellation restores no draft |
+| Order entry and customers | ORD-001–ORD-016 | 10 | 6 | 0 | "Number of cases" not a field; flavor/size lists not admin-maintainable; mock-up evaluation not formally recorded; order-form shipping shows $0; printed order is not invoice-complete |
+| Inventory management | INV-001–INV-010 | 2 | 8 | 0 | No inventory write surface (item create/retire, direct add, planned→actual conversion); committed stock not displayed; movement log not inspectable; disposition history not listed with order numbers |
+| Shipment tracking | SHP-001–SHP-014 | 5 | 9 | 0 | Ship/delivery timestamps not written by the API; ready-to-ship report cannot populate; reshipment/catalogue-edit UI gaps; search UI narrower than the API; date-range boundary |
+| Trouble ticket management | TKT-001–TKT-013 | 12 | 1 | 0 | Open-ticket summary lacks grouping by date reported / date closed |
+| **Total** | **85** | **44** | **41** | **0** | See §9 risks R-012–R-020 for dispositions |
+
+**Interpretation.** Every functional area has a working end-to-end implementation and no class requirement is wholly absent. The 41 partials cluster in three places: (1) **inventory maintenance** — the data model is complete but the write screens were not built; (2) **two shipment lifecycle timestamps** — `shipped_at`/`delivered_at` are displayed but never set by the API, which also weakens three shipment queries/reports; (3) **presentation polish** — print and help coverage, invoice completeness, and standardized messages. The first two are correctness gaps and are the highest-priority follow-up work; the third is completeness.
+
+#### Known Requirement Gaps at Delivery
+
+| # | Requirement | Gap | Disposition |
+| --- | --- | --- | --- |
+| 1 | INV-004/005/006/007/008 | No API/UI to create or retire inventory items, add stock directly, convert a planned receipt, or view the movement log; committed stock is not shown | Open — R-012 |
+| 2 | INV-001/002, ORD-004 | `container_sizes` and `product_flavors` are read-only; no admin maintenance | Open — R-013 |
+| 3 | SHP-002/007/012/013 | `shipped_at`/`delivered_at` never written; shipment-date search and the "shipped" column are blank; the event endpoint bypasses the transition table | Open — R-014 |
+| 4 | SHP-012 | Ready-to-ship report filters `orders.status = 'ready_to_ship'`, which no real order reaches | Open — R-014 |
+| 5 | SHP-010 | Reshipment link exists in the schema/API but has no UI control or report | Open — R-015 |
+| 6 | SHP-004/005/006 | Shipping catalogue supports create/delete but not edit; an in-use vendor's rating/rate cannot be corrected | Open — R-015 |
+| 7 | ORD-003/007 | Orders are entered in inventory units, not cases; the client mock-up has no recorded evaluation/revised design | Open — R-016 |
+| 8 | ORD-005/006/013 | Order form shows shipping as $0 and total = subtotal; the printed order is not invoice-complete (no amount due/due date) | Open — R-016 |
+| 9 | GEN-017/019–022 | Print/help coverage is not every screen; field help exists for customer/order fields only | Open — R-017 |
+| 10 | GEN-023 | No standardized system-message component; messages are per-page | Open — R-017 |
+| 11 | GEN-008 | Idle interval is env-controlled (5-minute default) but not user-configurable in the UI | Open — R-018 |
+| 12 | GEN-002/GEN-003 | No performance/load measurement of the 5-second commit target or multi-user LAN path | Open — R-019 |
+| 13 | TKT-010 | Open-ticket summary groups by priority/type but not by date reported or date closed | Open — R-020 |
 #### Requirements Quality Discussion
 
 Discuss the following:
@@ -304,20 +366,32 @@ Discuss the following:
 - Changes required to resolve identified issues
 	- The team needs to define detailed role permissions, exact dashboard metrics, required data fields, shipment status values, etc.
 
-**Analysis:**
-The requirements are organized around the main ICE TRACK workflow and can be allocated to React frontend components, Flask backend services, PostgreSQL database structures (locally hosted since 12/01/26 — DEC-005), and user processes. The requirements will be refined as the team completes the screen designs, database schema, test plan, and sprint implementation.
+**Analysis (final):** The requirements are organized around the main ICE TRACK workflow and are allocated to React pages/components, Flask routes and the pure logic modules, PostgreSQL structures (locally hosted since 12/01/26 — DEC-005), and user processes. Each of the 85 class requirement IDs now has a traced implementation location and a verification status in `docs/audit/requirements-traceability.csv`; the summary above and the gap table record the 41 that are not fully met.
+
+- **Completeness:** all four client functional areas plus the general requirements are represented. No requirement is wholly unimplemented; the incomplete clauses are named in the gap table.
+- **Consistency:** the requirements are consistent with the delivered scope and user flow. The recorded changes of interpretation (DEC-002/003/004/005/020/021/022/023) are the only deliberate divergences, and each is dated and traceable.
+- **Correctness:** the requirements reflect the client's business rules — three customer statuses with the $3,000/$500 limits, reservation-before-sale, rate-derived shipping, retention, cross-module tickets. Two policy questions remain open for the client (packed-vs-shipped billing; open-ticket report grouping).
+- **Clarity:** the admin/member permission matrix was ambiguous initially and is now explicit in DEC-002 (revision B1): both roles read their own organization's records; writes are admin-only except order creation and shipment acknowledgement.
+- **Feasibility:** every requirement is feasible with the delivered React/Flask/Postgres stack; no requirement depends on an unavailable service.
+- **Traceability:** requirement → use case → design → ticket → test links are recorded in §6, §7, §8, §10 and the CSV.
+- **Testability:** every requirement is testable at the API, schema or UI level; the system test in §10 maps each functional area to at least one ST case.
+- **Changes required:** complete the inventory write/maintenance surface, stamp the shipment lifecycle timestamps, and finish the print/help/invoice polish (§9, R-012–R-020).
 
 #### Quantitative Requirements Summary
 
-| Functional area                          | Initial count | Added | Deleted | Changed | Final count entering top-level design |
-| ---------------------------------------- | ------------: | ----: | ------: | ------: | ------------------------------------: |
-| Dashboard and navigation                 |               |       |         |         |                                       |
-| Customer and order management            |               |       |         |         |                                       |
-| Inventory management                     |               |       |         |         |                                       |
-| Shipment tracking and activity logs      |               |       |         |         |                                       |
-| Trouble-ticket management                |               |       |         |         |                                       |
-| Validation, security, and error handling |               |       |         |         |                                       |
-| **Total**                                |         **0** | **0** |   **0** |   **0** |                                 **0** |
+The final count is the 85 class requirement IDs transcribed in the 11/21 audit brief. The first draft tracked 11 team REQs; those were re-expressed as class IDs, so **Initial + Added − Deleted = Final** for every row. "Changed" counts requirements whose interpretation was revised by a recorded decision.
+
+| Functional area | Initial count | Added | Deleted | Changed | Final count entering top-level design |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Dashboard and navigation (GEN-023–GEN-026) | 1 | 3 | 0 | 1 | 4 |
+| Customer and order management (ORD-001–016, GEN-009/013/014/028/030) | 2 | 19 | 0 | 3 | 21 |
+| Inventory management (INV-001–010, GEN-006) | 1 | 10 | 0 | 2 | 11 |
+| Shipment tracking and activity logs (SHP-001–014) | 1 | 13 | 0 | 2 | 14 |
+| Trouble-ticket management (TKT-001–013) | 1 | 12 | 0 | 1 | 13 |
+| Validation, security, and error handling (remaining GEN IDs) | 5 | 17 | 0 | 4 | 22 |
+| **Total** | **11** | **74** | **0** | **13** | **85** |
+
+**Changes of interpretation (decisions):** DEC-002 (org-tenancy instead of per-object ACLs), DEC-003 (invitations replace open signup), DEC-004 (5-minute idle timeout), DEC-005 (local Postgres instead of Supabase), DEC-020 (wildcard `*`/`?`), DEC-021/DEC-022 (shipment model, address freeze), DEC-023 (order lifecycle/limits). The numeric totals above include the re-decomposed class IDs, so they do not double-count the original 11 team REQs.
 
 ---
 
@@ -337,9 +411,9 @@ The requirements are organized around the main ICE TRACK workflow and can be all
 | Project-specific component | Purpose and scope | Responsibilities | Connected components | Connector/interface |
 |---|---|---|---|---|
 | React SPA (`frontend/`) | All user-facing pages: landing, login, accept-invite, dashboard, customers, orders, inventory, shipments, trouble tickets, invitations (admin), account | Routing (react-router), form input and validation, session storage in localStorage (role/org aware), rendering | Flask REST API | JSON over HTTP (`fetch`, CORS; `VITE_API_URL`, default `http://127.0.0.1:5000`) |
-| Flask REST API (`backend/app.py`) | Single backend service owning auth, roles, and data access | `/api/health`, `/api/login`, `/api/logout`, `/api/inventory`, `/api/invitations` (create/list, org-admin-only), `POST /api/invitations/<token>/accept` (public); `/api/signup` retired (410). Request validation, honest error mapping, bcrypt password hashing (`backend/auth_store.py`), session issuance/verification/revocation, DEC-004 idle timeout, per-request profile checks + `require_role` (GEN-005, DEC-002 matrix) | React SPA (client), local Postgres (server) | JSON over HTTP from the frontend; psycopg 3 via the `backend/db/connection.py` seam |
-| Local Postgres (`db` Docker service) | Relational database, Postgres 17 | 12 tables (`users`, `sessions`, `organizations`, `profiles`, `invitations`, `customers`, `inventory_items`, `orders`, `order_items`, `shipments`, `shipment_events`, `trouble_tickets`), 5 enums, `set_updated_at` triggers, indexes | Flask REST API | `DATABASE_URL` (localhost:5432 host-side, `db:5432` inside Compose) |
-| Schema-as-code (`backend/db/init/01_schema.sql`) | Versioned schema, auto-applied on first container start | Tables, enums, indexes, triggers; manual fallback `psql "$DATABASE_URL" -f ...` | Local Postgres | `docker-entrypoint-initdb.d` mount |
+| Flask REST API (`backend/app.py`, `ticket_routes.py`) | Backend service owning auth, roles, business rules and data access | Auth/roles: `/api/login`, `/api/logout`, `/api/invitations` (+ public accept); `/api/signup` retired (410). Data: `/api/dashboard`, `/api/customers`, `/api/orders` (create/list/detail/modify/cancel/payments/availability/shortage-ticket), `/api/inventory` (+ removals), `/api/flavors`, `/api/shipments` (boxes/events/loss-damage), `/api/shipping/{collection,options}`, `/api/trouble-tickets` (+ problem guide), `/api/help`, `/api/value-lists`, `/api/settings/validation`. Reports: shipment ready-to-ship/shipped-not-delivered/lost-damaged, outstanding invoices, inventory disposition, ticket open/problems/daily-status/CSV. Request validation, honest error mapping, bcrypt (`auth_store.py`), session issuance/revocation, DEC-004 idle timeout, per-request profile checks + `require_role` | React SPA (client), local Postgres (server) | JSON over HTTP from the frontend; psycopg 3 via the `backend/db/connection.py` seam |
+| Local Postgres (`db` Docker service) | Relational database, Postgres 17 | **32 tables** (12 baseline + 20 added by C1/C4/C3/C5/C6), **13 enums**, 81 foreign keys, 134 indexes, `set_updated_at` triggers | Flask REST API | `DATABASE_URL` (localhost:5432 host-side, `db:5432` inside Compose) |
+| Schema-as-code (`backend/db/init/*.sql`) | Versioned schema, ten forward migrations auto-applied in filename order on first container start, each with a paired rollback | Tables, enums, indexes, triggers, functions; manual fallback `psql "$DATABASE_URL" -f ...` | Local Postgres | `docker-entrypoint-initdb.d` mount |
 
 ### 7.b. Database Design
 
@@ -347,7 +421,7 @@ The requirements are organized around the main ICE TRACK workflow and can be all
 
 [database-erd.pdf](https://github.com/user-attachments/files/34155091/database-erd.pdf)
 
-**Source:** `backend/db/init/` — `01_schema.sql` (ported 12/01/26 from `supabase/migrations/20261024000000_initial_schema.sql`, original authored by Marcos Munez, commit `491aada`, 10/25/26) plus `02_20261202_c1_schema_expansion.sql` (ticket C1, 12/02/26), `03_20261202_c4_shipments.sql` (ticket C4, 12/02/26) and `04_20261202_c3_orders.sql` (ticket C3, 12/02/26). The schema defines **26 tables** (the original 8 plus `users`, `sessions`, `organizations`, `invitations`, `customer_addresses`, `product_flavors`, `container_sizes`, `planned_receipts`, `inventory_movements`, `regions`, `shipping_methods`, `shipping_vendors`, `shipping_rates`, `shipment_boxes`, `shipment_box_items`, `shipment_loss_damage`, `inventory_reservations`, and `order_payments`) and **13 enums** (`user_role`, `order_status`, `shipment_status`, `ticket_priority`, `ticket_status`, `customer_status`, `customer_address_kind`, `inventory_movement_type`, `inventory_disposition`, `planned_receipt_status`, `vendor_rating`, `shipment_loss_damage_type`, `reservation_status`), auto-applied by the Compose `db` service on first start in filename order.
+**Source:** `backend/db/init/` — `01_schema.sql` (ported 12/01/26 from `supabase/migrations/20261024000000_initial_schema.sql`, original authored by Marcos Munez, commit `491aada`, 10/25/26) plus nine forward migrations: `02_20261202_c1_schema_expansion.sql` (C1), `03_20261202_c4_shipments.sql` (C4), `04_20261202_c3_orders.sql` (C3), `05_20261202_c5_trouble_tickets.sql` (C5), `06_20261202_c6_help_content.sql`, `07_20261202_c6_value_lists.sql`, `08_20261202_c6_validation_settings.sql`, `09_20261202_c6_ticket_status_history.sql` (C6) and `10_20261203_inventory_flavor_images.sql` (inventory cards). Verified against the running database on 12/03/26: the schema defines **32 tables** — the 12 baseline tables plus `customer_addresses`, `product_flavors`, `container_sizes`, `planned_receipts`, `inventory_movements`, `regions`, `shipping_methods`, `shipping_vendors`, `shipping_rates`, `shipment_boxes`, `shipment_box_items`, `shipment_loss_damage`, `inventory_reservations`, `order_payments`, `ticket_typical_problems`, `ticket_recommended_actions`, `ticket_status_history`, `help_content`, `value_list_items` and `validation_settings` — and **13 enums** (`user_role`, `order_status`, `shipment_status`, `ticket_priority`, `ticket_status`, `customer_status`, `customer_address_kind`, `inventory_movement_type`, `inventory_disposition`, `planned_receipt_status`, `vendor_rating`, `shipment_loss_damage_type`, `reservation_status`), with 81 foreign keys and 134 indexes, auto-applied by the Compose `db` service on first start in filename order.
 
 > [!note]
 > **Migration convention (DEC-019, 12/02/26).** `01_schema.sql` is the baseline and is not edited by later tickets. Each schema change is a forward migration `backend/db/init/<NN>_<YYYYMMDD>_<slug>.sql` with a paired rollback in `backend/db/down/` — rollbacks live outside `backend/db/init/` because the Postgres image runs every top-level `*.sql` there on a fresh volume. There is no migration runner and no version table; applying to an existing volume is a documented manual step, and `backend/db/verify/verify_c1_schema.sh` verifies the chain against a scratch database.
@@ -806,17 +880,18 @@ Route pattern: validate input → query via the `db` seam → JSON response with
 - **Session lifecycle (A2, 12/01/26)**: 5-minute idle timeout (DEC-004) enforced in `login_required` via an in-memory `last_activity` map keyed by user id (single-process Flask; restarts never force logouts — missing entries are treated as active). Logout revocation is durable in `sessions.revoked_at`, with an in-memory `revoked_tokens` set as an immediate fast path. The frontend adds a shared cross-tab timer (`ice-track.lastActivity`) and a top-right auto-sign-out countdown badge.
 - **Route renames**: original flat routes (`OrderEntry`, `ShipmentTracking`, …) were renamed (`Orders`, `Shipments`, …) when the protected shell landed — old paths 404 → redirect to `/`.
 - **Legacy template CSS removed**: the Vite starter's unlayered `h1`/`#root` rules were overriding Tailwind utilities; `index.css` now contains only shadcn tokens + theme, and the unused `App.css` was deleted.
-- **Landing page (`/`) is a placeholder** — basic hero + auth links for now; polish is deferred to a later pass.
+- **Landing page (`/`) received final artwork (PR #47)** — the ice-cream truck hero replaced the placeholder, and the sign-in page was restyled with the split-screen ice-cream artwork (PR #49). The "placeholder" note from the initial delivery is superseded.
 - **Shipment page duplication risk**: Alex's draft (`Alex---Shipment-Tracking-page` branch) builds its own navbar/order-card styling; when merging, it should be rebased onto the shadcn/Tailwind shell and `NAV_ITEMS` instead of introducing a second navigation.
 
 ### 7.g. Design Review Notes *(Optional)*
 
-- [ ] Top-level design review completed
-- [ ] Detailed design review completed
+- [x] Top-level design review completed (final delivery audit, 12/03/26)
+- [x] Detailed design review completed (final delivery audit, 12/03/26)
 
 | Date | Review type | Participants | Findings | Action items | Owner | Status |
 |---|---|---|---|---|---|---|
-|  |  |  |  |  |  |  |
+| 12/03/26 | Top-level: three-tier architecture, module boundaries, requirement-to-architecture mapping | Aaron | The React → Flask → Postgres split is sound and matches the design in §7.a; business rules live in pure logic modules and one Blueprint; the schema (32 tables, 81 FKs, 13 enums) covers every class structure. Architecture does not block any requirement. | Keep the layer split; extract the remaining route groups from `app.py` into Blueprints. | Aaron | Accepted |
+| 12/03/26 | Detailed: order, inventory, shipment, ticket data models and screens | Aaron | The data models are complete and well constrained (atomic reservations, append-only ledgers, retention trigger, org scoping). The gaps are at the screen/API edge: no inventory write surface, shipment lifecycle timestamps unwritten, reshipment/catalogue edit controls missing. | Build the inventory maintenance API/screens (R-012/R-013); stamp `shipped_at`/`delivered_at` and fix readiness (R-014); wire reshipment/catalogue edit (R-015). | Aaron | Open — tracked in §9 |
 
 ---
 
@@ -824,16 +899,23 @@ Route pattern: validate input → query via the `db` seam → JSON response with
 
 ### 8.a. Code Review Notes *(Optional)*
 
+Final delivery audit, 12/03/26, `main` @ `03eb5ec`. Review method: read the route table, business-logic modules, migrations and every page; exercise the running stack; trace each class requirement to code. This is the review that produced §6.b and §9.
+
 | Date | Component / change | Reviewer(s) | Findings | Action items | Status |
 |---|---|---|---|---|---|
-|  |  |  |  |  |  |
+| 12/03/26 | `backend/app.py` (4,800-line API) + `ticket_routes.py` | Aaron | Route style is consistent (validate → query → explicit JSON status; 401/403/409/503 mapped honestly); every data route stacks `login_required`, admin routes add `require_role`; org scoping is applied per query. **Finding:** the monolith makes module replacement harder than GEN-015 claims; `ticket_routes.register()` is the one good extraction pattern. | Extract orders/shipments/inventory/customers into Blueprints mirroring `ticket_routes.py`. | Open (R-019 adjacent) |
+| 12/03/26 | Order service (`app.py` order routes + `order_logic.py`) | Aaron | Server-computed totals, atomic conditional reservation, post-shipment billing and payment sync are correct and well tested (469 order tests). **Finding:** modifying an order checks the status limit against the subtotal, not subtotal + incurred shipping; cancelling a partially shipped order sets `total_amount` to shipping only, dropping the shipped-goods subtotal. | Align the modify limit with the total; decide the cancel-after-partial-shipment billing policy with the client. | Open (R-016) |
+| 12/03/26 | Inventory routes + schema | Aaron | The ledger, dispositions, reservations and `receive_planned_receipt()` are well designed and correctly wired to tickets. **Finding:** there is no write surface — only `GET /api/inventory` and `POST /api/inventory/<id>/removals`; no item create/retire, planned-receipt conversion, committed-stock display or movement-log read. | Build the inventory write/maintenance API + screens (R-012). | Open — highest priority |
+| 12/03/26 | Shipment service (`app.py` shipment routes + `shipment_logic.py`) | Aaron | Boxes, catalogue scoping, rate-derived cost, loss/damage ticket and retention trigger are correct. **Finding:** `shipped_at`/`delivered_at` are read everywhere but never written by the API; the event route bypasses the transition table; the ready-to-ship report filters an order status nothing reaches; reshipment and catalogue edit have no UI. | Stamp timestamps on transitions; fix readiness; wire the reshipment selector and catalogue update (R-014/R-015). | Open |
+| 12/03/26 | Frontend pages/components | Aaron | Consistent use of `apiFetch`, `ScreenHelp`, `FormField` and `PrintButton`; member-safe controls; accessible labels and `aria` usage. **Finding:** print/help/message coverage is not universal; several forms have no draft restoration on cancel. | Extend the shared components; add a standard message component (R-017). | Open |
+| 12/03/26 | Migrations `01`–`10` | Aaron | Forward/rollback pairs, scratch-DB harness, constraints and indexes are sound; the ledger/trigger design prevents counter drift. **Finding:** `ticket_status_history`, `order_items` and `shipment_box_items` lack an actor column (GEN-006); one lost/damaged date filter compares a timestamptz to midnight. | Add actor columns and fix range ends (R-020). | Open |
 
 ### 8.b. Unit Test Plan
 
 Test suite: `backend/tests/` (pytest) — `test_login.py`, `test_signup.py`, `test_inventory.py`, `test_logout.py`, `test_idle_timeout.py`, `test_rbac.py`, `test_invitations.py`, `test_customers.py`, `test_customers_search.py`, `test_c1_schema.py`. Run with `cd backend && source env/bin/activate && python -m pytest tests/ -v`. The database seam is monkeypatched (`fake_db` fixture in `conftest.py` — a SQL-keyword router returning canned rows, with an `auth` fixture factory for admin/member callers), so no `.env` or live database is required. The one exception is `test_c1_schema.py` (added 12/02/26 with ticket C1): it applies the schema migrations against a **real** Postgres and is therefore skipped unless `TEST_DATABASE_URL` points at a throwaway database — the default run is offline and stays green. It is the pytest front end to the same assertions documented as IT-007–IT-012 in §8.e. The frontend has a small vitest suite (`cd frontend && npm test`) covering the pure session helpers with fake timers.
 
 > [!note] Implemented vs. planned
-> **UT-001–UT-011** (health/login) and **UT-033–UT-041** (signup) are implemented and passing as of build `c568b28` — 32 pytest cases (the validation rows are parametrized), executed 10/29/26. **UT-042–UT-047** (data-endpoint authentication, the inventory read, and CORS) are implemented and passing as of build `61f872e` — 45 pytest cases, executed 11/22/26. **Update 12/01/26:** the Supabase→local-Postgres migration rewrote the suite against the new DB seam — **55 pytest cases** now pass offline. Message changes ripple through older rows: 503 is now "Database is unavailable" (UT-010/UT-040/UT-045), the 403 unconfirmed-email case is removed (UT-033 — no email confirmation exists locally), signup no longer has an auto-sign-in fallback (UT-037 — the session is issued in the same transaction), and the session payload drops `refresh_token`. Logout and idle-timeout coverage (UT-012/UT-013/UT-015 territory) is now implemented and passing (`test_logout.py`, `test_idle_timeout.py` — controllable-clock tests), plus frontend vitest coverage for `isExpired`/`isIdle`. **Update 12/01/26 (B1):** **UT-016–UT-023** (role checks and the invitation lifecycle) are now implemented and passing (`test_rbac.py`, `test_invitations.py`) — **71 pytest cases** pass offline. Signup is retired per DEC-003, so `test_signup.py` was rewritten as a 410-retirement test (UT-034–UT-041 are superseded — no account is ever created through that route). **UT-026–UT-032** (customers, orders) were planned for endpoints not built yet — added by Patricia Alfonso in commit `0cf6f9c`, 10/28/26. **Update 12/02/26 (C1):** `test_c1_schema.py` adds the schema-migration check — it applies the baseline migration, the C1 forward migration and the C1 rollback against a real Postgres and runs the SQL assertions in `backend/db/verify/`. It is the one module that is **not** offline: it is skipped unless `TEST_DATABASE_URL` points at a throwaway database, so the default run at that point was **71 passed / 1 skipped**. The same checks are documented as IT-007–IT-012 in §8.e, because they exercise the real schema rather than the mocked seam. **Update 12/02/26 (C2):** **UT-024–UT-029** (customer create/validation/hyphenated names/status/search/404) and **UT-048–UT-052** (member write gate, delete/404/409, database-unavailable 503, glob translation) are now implemented and passing (`test_customers.py`, `test_customers_search.py`); the wildcard syntax is decided in DEC-020 (`*`/`?` glob → ILIKE). The default suite is **105 passed / 1 skipped**, and the customer pages now read/write the live API instead of mock data. **UT-030–UT-032** (orders) were planned for C3 (now implemented, below). **Update 12/02/26 (C4):** **UT-053–UT-071** (shipments, the shipping catalogue, the shipment options, the reports and GEN-030) are now implemented and passing (`test_shipments.py`, `test_shipping_catalog.py`, `test_reports_shipments.py`); the default suite is **218 passed / 2 skipped** — the two skipped modules are the schema checks that need a real Postgres (`test_c1_schema.py` and `test_c4_schema.py`), each skipped unless `TEST_DATABASE_URL` names a throwaway database. ORD-014 (post-shipment modify/cancel billing) and the partial-shipment reservation consumption were **planned for C3** (completed below). **Update 12/02/26 (C3):** the order API is implemented — `POST /api/orders` (server-side totals, atomic reservation, ORD-012 limits, GEN-028 customer gate), `GET /api/orders` and `/api/orders/<id>`, `PATCH`, `cancel`, `payments`, `availability` and `shortage-ticket`; `POST /api/shipments` now consumes reservations for exactly the shipped quantity, and post-shipment modify/cancel bills the incurred shipping (ORD-014). **UT-030–UT-032** and **UT-072–UT-083** are covered by `test_orders.py` and the two shipment-reservation cases in `test_shipments.py` (limits, shortage ETA, cancellation restoration, ORD-014/ORD-015, RBAC, 503, and the pre-C3 unreserved-shipment regression). **UT-084–UT-092** cover the pure helpers in `order_logic.py` (`test_order_logic.py`: line fulfillment, reservation deltas, incurred shipping, ORD-014 billing, payment-date sync, retention and the orders response builder). The default suite is **291 passed / 4 skipped**; the four skips are the real-Postgres schema and concurrency checks.
+> **UT-001–UT-011** (health/login) and **UT-033–UT-041** (signup) are implemented and passing as of build `c568b28` — 32 pytest cases (the validation rows are parametrized), executed 10/29/26. **UT-042–UT-047** (data-endpoint authentication, the inventory read, and CORS) are implemented and passing as of build `61f872e` — 45 pytest cases, executed 11/22/26. **Update 12/01/26:** the Supabase→local-Postgres migration rewrote the suite against the new DB seam — **55 pytest cases** now pass offline. Message changes ripple through older rows: 503 is now "Database is unavailable" (UT-010/UT-040/UT-045), the 403 unconfirmed-email case is removed (UT-033 — no email confirmation exists locally), signup no longer has an auto-sign-in fallback (UT-037 — the session is issued in the same transaction), and the session payload drops `refresh_token`. Logout and idle-timeout coverage (UT-012/UT-013/UT-015 territory) is now implemented and passing (`test_logout.py`, `test_idle_timeout.py` — controllable-clock tests), plus frontend vitest coverage for `isExpired`/`isIdle`. **Update 12/01/26 (B1):** **UT-016–UT-023** (role checks and the invitation lifecycle) are now implemented and passing (`test_rbac.py`, `test_invitations.py`) — **71 pytest cases** pass offline. Signup is retired per DEC-003, so `test_signup.py` was rewritten as a 410-retirement test (UT-034–UT-041 are superseded — no account is ever created through that route). **UT-026–UT-032** (customers, orders) were planned for endpoints not built yet — added by Patricia Alfonso in commit `0cf6f9c`, 10/28/26. **Update 12/02/26 (C1):** `test_c1_schema.py` adds the schema-migration check — it applies the baseline migration, the C1 forward migration and the C1 rollback against a real Postgres and runs the SQL assertions in `backend/db/verify/`. It is the one module that is **not** offline: it is skipped unless `TEST_DATABASE_URL` points at a throwaway database, so the default run at that point was **71 passed / 1 skipped**. The same checks are documented as IT-007–IT-012 in §8.e, because they exercise the real schema rather than the mocked seam. **Update 12/02/26 (C2):** **UT-024–UT-029** (customer create/validation/hyphenated names/status/search/404) and **UT-048–UT-052** (member write gate, delete/404/409, database-unavailable 503, glob translation) are now implemented and passing (`test_customers.py`, `test_customers_search.py`); the wildcard syntax is decided in DEC-020 (`*`/`?` glob → ILIKE). The default suite is **105 passed / 1 skipped**, and the customer pages now read/write the live API instead of mock data. **UT-030–UT-032** (orders) were planned for C3 (now implemented, below). **Update 12/02/26 (C4):** **UT-053–UT-071** (shipments, the shipping catalogue, the shipment options, the reports and GEN-030) are now implemented and passing (`test_shipments.py`, `test_shipping_catalog.py`, `test_reports_shipments.py`); the default suite is **218 passed / 2 skipped** — the two skipped modules are the schema checks that need a real Postgres (`test_c1_schema.py` and `test_c4_schema.py`), each skipped unless `TEST_DATABASE_URL` names a throwaway database. ORD-014 (post-shipment modify/cancel billing) and the partial-shipment reservation consumption were **planned for C3** (completed below). **Update 12/02/26 (C3):** the order API is implemented — `POST /api/orders` (server-side totals, atomic reservation, ORD-012 limits, GEN-028 customer gate), `GET /api/orders` and `/api/orders/<id>`, `PATCH`, `cancel`, `payments`, `availability` and `shortage-ticket`; `POST /api/shipments` now consumes reservations for exactly the shipped quantity, and post-shipment modify/cancel bills the incurred shipping (ORD-014). **UT-030–UT-032** and **UT-072–UT-083** are covered by `test_orders.py` and the two shipment-reservation cases in `test_shipments.py` (limits, shortage ETA, cancellation restoration, ORD-014/ORD-015, RBAC, 503, and the pre-C3 unreserved-shipment regression). **UT-084–UT-092** cover the pure helpers in `order_logic.py` (`test_order_logic.py`: line fulfillment, reservation deltas, incurred shipping, ORD-014 billing, payment-date sync, retention and the orders response builder). The default suite is **291 passed / 4 skipped**; the four skips are the real-Postgres schema and concurrency checks. **Final execution 12/03/26 (C5/C6 + final delivery):** `python -m pytest tests/ -q` reports **455 passed, 7 skipped** (2.27 s); the seven skips are the real-Postgres schema/concurrency modules, each run separately in §8.g/§10.d. The frontend `npm test` suite reports **39 passed** across 8 files.
 
 | Test ID | Unit/component | Objective | Setup / data | Procedure | Expected result | Requirement(s) |
 |---|---|---|---|---|---|---|
@@ -902,7 +984,10 @@ Test suite: `backend/tests/` (pytest) — `test_login.py`, `test_signup.py`, `te
 
 ### 8.c. Unit Test Review Notes *(Optional)*
 
-- 
+- Reviewed 12/03/26: 455 backend cases (49 modules) and 39 frontend vitest cases; all pass, 7 skipped. The suite is genuinely offline — `conftest.py`'s `fake_db` SQL-keyword router and `fixed_session` mean no `.env` or database is needed, which is why it runs in ~2 s on every change.
+- **Strengths:** the order logic (469 cases), shipment routes (947 lines of tests), customer CRUD/RBAC and the ticket lifecycle are covered against real business rules, not just status codes. The concurrency test (`test_c3_concurrency.py`) proves exactly one of two simultaneous reservations wins — the kind of test that catches a real oversell bug.
+- **Coverage gaps found:** shipment fixtures pre-populate `shipped_at`/`delivered_at`, so the suite never catches that the API does not write them (R-014). There are no tests for inventory item creation/retirement or planned-receipt conversion because those endpoints do not exist (R-012). The frontend suite covers pure helpers (`session`, `chart`, `help-content`, value lists) but not page-level rendering or form behavior.
+- **Action:** extend `test_shipments.py` to assert timestamps after a status transition, and add route tests alongside the inventory write surface when it lands. Pair every new endpoint with test rows in the same PR (the R-007 mitigation that worked).
 
 ### 8.d. Unit Test / Retest Results
 
@@ -957,6 +1042,9 @@ Re-executed 12/02/26 after C2 (customers): **105 passed, 1 skipped** (0 failed, 
 | UT-050 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron | `ForeignKeyViolation` on delete → 409 "Customer has orders and cannot be deleted" — as expected | Pass | — | — |
 | UT-051 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron | `OperationalError` → 503 "Database is unavailable" — as expected | Pass | — | — |
 | UT-052 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron | Glob translation: `Sm*`→`%Sm%`, `O*-Bri`→`%O%-Bri%`, `S?ith`→`%S_ith%`, `100% Co`→`%100\% Co%`, `under_score`→`%under\_score%`, `a\b`→`%a\\b%`, blank→`None` — as expected | Pass | — | — |
+
+| Test ID | Component | Objective | Test data | Procedure | Expected result | Requirement(s) |
+|---|---|---|---|---|---|---|
 | UT-053 | `GET /api/shipments` | Shipments are queried by customer, city, status and dates | Mocked shipments; `?customer=Har*`, `?city=Seattle`, `?status=in_transit`, `?shipped_from=`, `?shipped_to=`, `?expected_from=`, `?expected_to=` | `GET /api/shipments` with each filter | 200; the DEC-020 glob reaches the customer name as a bound `ILIKE` parameter, and each filter appears in the generated SQL with a bound value (SHP-007) | REQ-008 |
 | UT-054 | `POST /api/shipments` | A shipment is created with boxes and a per-box method | An order with lines; a method and a vendor of the same shipping type; an active rate for the destination region | `POST /api/shipments` | 201; the shipment, its boxes and its box items are written in one transaction, and the first activity-history row is appended (SHP-002/003) | REQ-008 |
 | UT-055 | `POST /api/shipments` | A method or vendor invalid for the destination region is refused | A method and a vendor whose shipping types disagree; a method and vendor in the wrong region; no maintained rate for the region | `POST /api/shipments` for each case | 400 with a message naming the problem; nothing written (SHP-004/005) | REQ-008 |
@@ -988,6 +1076,9 @@ Re-executed 12/02/26 after C2 (customers): **105 passed, 1 skipped** (0 failed, 
 | UT-081 | `POST /api/orders/availability`, `POST /api/orders/shortage-ticket` | Stock check and the user-requested shortage ticket | A line above available; a customer | Both endpoints | availability → 200 with `sufficient=false` and `expected_date`; shortage-ticket → 201 trouble ticket (ORD-008/009/011) | REQ-006, REQ-009 |
 | UT-082 | `POST /api/shipments` | Shipping a reserved order consumes exactly the shipped quantity | An order line with an active reservation; a box shipping part of it | `POST /api/shipments` | 201; `quantity_committed` drops by the shipped quantity, the unshipped balance stays reserved, and `inventory_reservations.consumed_quantity` advances (ORD-010) | REQ-006, REQ-008 |
 | UT-083 | `POST /api/shipments` | A pre-C3 order with no reservation can still ship | An order line with no `inventory_reservations` row | `POST /api/shipments` | 201; the physical stock movement is written through `apply_inventory_movement` and on-hand drops by the shipped quantity (regression: "Unable to create shipment") | REQ-006, REQ-008 |
+
+| Test ID | Build/version | Execution date | Tester | Actual result | Pass/fail | Defect ID | Retest result |
+|---|---|---|---|---|:---:|---|---|
 | UT-084 | C3 #34 (PR #36) | 12/02/26 | Patricia | `derive_line_fulfillment`: unshipped / partial / full derived correctly; quantities sum across boxes; remaining clamped at 0 — as expected | Pass | — | — |
 | UT-085 | C3 #34 (PR #36) | 12/02/26 | Patricia | `sync_reservations_on_box_change`: committed 5 → 3 (delta +2); 2 → 4 (delta −2); unchanged box → no-op — as expected | Pass | — | — |
 | UT-086 | C3 #34 (PR #36) | 12/02/26 | Patricia | `sync_reservations_on_box_change` errors: 422 INVALID_SHIPPED_QUANTITY, 422 INVALID_ORDER_ITEM, 409 INSUFFICIENT_COMMITTED_STOCK; committed stock untouched — as expected | Pass | — | — |
@@ -1079,7 +1170,7 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 **Third execution 12/02/26** for ticket C3, tester Aaron, against the local Compose `db` container: `bash backend/db/verify/verify_c3_schema.sh` applied the baseline, C1, C4 and C3 migrations to `ice_track_c3_test`, ran the assertions, applied the C3 rollback, checked the C4 shape, then re-applied and re-ran the assertions. **IT-019 passed.** `backend/tests/test_c3_concurrency.py` was then run with `TEST_DATABASE_URL` against a throwaway database: two simultaneous 7-unit reservations against 10 available — exactly one succeeded, leaving `quantity_committed = 7` and `quantity_available = 3` — **IT-020 passed (2 tests)**. The migration was applied to the development database and a live walkthrough run: an order of 3 units was created (tampered `total_amount` ignored; subtotal $75.00), a partial shipment of 2 consumed exactly 2 reservations (committed 3 → 1, order derived `partially_shipped`, shipping $42.50, total $117.50), cancelling released the remaining 1 (committed 1 → 0) and billed the incurred $42.50, and a recorded payment synced `payment_received_at` to the order and its shipment.
 
 | Test ID | Build/version | Execution date | Tester | Actual result | Pass/fail | Defect ID | Retest result |
-|---|---|---|---|---|---|---|:---:|---|---|
+|---|---|---|---|---|:---:|---|---|
 | IT-019 | C3 (`17-order-entry-…`) | 12/02/26 | Aaron | The C3 migration applied cleanly on top of the baseline, C1 and C4; the nine new `orders` columns, `inventory_reservations`, `order_payments` and the `reservation_status` enum were present; the reservation/payment constraints held; the rollback restored the C4 shape and the migration re-applied — as expected | Pass | — | — |
 | IT-020 | C3 (`17-order-entry-…`) | 12/02/26 | Aaron | Two concurrent 7-unit reservations against 10 available: exactly one succeeded; `quantity_committed` ended at 7 and `quantity_available` at 3 — as expected | Pass | — | — |
 
@@ -1089,7 +1180,7 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 **Manual integration testing (12/02/26, ticket C5 — Trouble Ticket Management):** Nico performed end-to-end manual testing through Chrome against the locally hosted PostgreSQL database using Docker Compose. Testing covered internal and customer-facing ticket creation, lifecycle transitions, filtering, administrator-maintained problem lists, recommended actions, cross-module ticket generation, and database persistence.
 
 | Test ID | Build/version | Execution date | Tester | Actual result | Pass/fail | Defect ID | Retest result |
-|---|---|---|---|---|---|---|:---:|---|---|
+|---|---|---|---|---|:---:|---|---|
 | IT-021 | C5 (`Nico`) | 12/02/26 | Nico | Successfully created internal ticket #1 with Dev Admin as the reporter and no associated customer. | Pass | — | — |
 | IT-022 | C5 (`Nico`) | 12/02/26 | Nico | Successfully created customer-facing ticket #2 with Harbor Creamery identified as the reporting customer. | Pass | — | — |
 | IT-023 | C5 (`Nico`) | 12/02/26 | Nico | Verified ticket lifecycle transitions, resolution text, and resolved date. | Pass | — | — |
@@ -1111,35 +1202,53 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 |---|---|---|---|---|---|---|---|---|---|
 | R-001 | All 8 tables have row-level security **enabled with no policies**, and the backend's `service_role` key bypasses RLS entirely — until policies exist, any client-side access is denied outright, and a leaked secret key would expose every table. Blocked on the admin/member permissions being defined (REQ-003). | Security | Medium | High | High | Define the admin/member permission matrix per entity, then write RLS policies in a new timestamped migration. Keep `service_role` backend-only (`.env` is gitignored, never sent to the frontend). **Update 11/27:** matrix decided — see DEC-002/DEC-002b in `meeting-notes/DECISIONS.md`; members are customer organizations with own-organization-only record visibility. **Closed 12/01/26 (B1):** access control is enforced in the API layer instead of RLS (DEC-005 — the backend is the only DB client; the DEC-002 revision records this supersession): per-request profile checks, `require_role`, org-scoped queries, plus an `organizations` tenancy layer. RLS itself stays dropped by design. | Alex (permissions) / Nico (policies) | Week 3 | Closed (B1, 12/01/26) |
 | R-002 | API endpoints (e.g. `GET /api/inventory`) have no server-side authentication, and Flask runs with wide-open CORS (`CORS(app)`) — any origin can call any endpoint today. Harmless while only auth endpoints exist, but becomes a data-exposure risk the moment real records are served. | Security | High | High | High | Validate Supabase JWTs on protected routes (the reserved `SUPABASE_JWKS_URL` is for exactly this) and restrict CORS to the frontend origin. **Update 12/01/26:** auth is now local (`login_required` resolves session tokens against the `sessions` table — no Supabase JWTs); same protection, simpler mechanism. **Closed 12/01/26 (B1):** the remaining role-based 403 checks are implemented (`require_role` + per-request profile loads) and verified end-to-end (member → admin op = 403, deactivation bars the next request). New data endpoints must stack `login_required` + `require_role` per the matrix. | Tony / Nico | Week 3 | Closed (B1, 12/01/26) |
-| R-003 | Sessions are stored in `localStorage` with **no refresh flow** — once `expires_at` passes, users hit a dead session, and a token in `localStorage` is readable by any injected script (XSS). | Technical | High | Medium | Medium | Implement the refresh-token flow (TODO in `frontend/src/lib/auth.js`) before login/signup are called done; revisit httpOnly cookies as a hardening step before launch. | Aaron | Week 3 | Open (documented in code) |
+| R-003 | Sessions are stored in `localStorage` with **no refresh flow** — once `expires_at` passes, users hit a dead session, and a token in `localStorage` is readable by any injected script (XSS). | Technical | High | Medium | Medium | Implement the refresh-token flow (TODO in `frontend/src/lib/auth.js`) before login/signup are called done; revisit httpOnly cookies as a hardening step before launch. **Decision 12/01/26 (A2):** no refresh flow — an expired session signs the user out gracefully to `/login?reason=expired`, and expiry/idle are enforced on both sides. The XSS exposure of a localStorage token remains a residual, accepted for a local-only deliverable. | Aaron | Week 3 | **Closed (A2, 12/01/26)** — refresh intentionally not built; residual XSS exposure accepted and recorded in R-018 |
 | R-004 | Requirements call for administrator-issued invitations (REQ-001, UC-01), but the shipped flow is open self-service signup — requirements and implementation have diverged. | Requirements / Scope | High | Medium | Medium | Either build the invitation flow before auth is declared complete, or get stakeholder sign-off to re-scope REQ-001 as self-service signup for this deliverable. **Update 11/27:** decided — build the invitation flow (option A); open signup is removed. See DEC-003 in `meeting-notes/DECISIONS.md`. | Alex / Aaron | Week 3 | Closed (DEC-003, 2026-11-27) |
 | R-005 | `GET /api/inventory` queries a table named `Inventory`, but the schema defines `inventory_items` — the endpoint returns 500 whenever it is exercised against the real database. | Quality | High (when used) | Low | Low | Rename the query to `inventory_items`; guard the mismatch with tests. **Done 11/22/26 (commit `61f872e`, PR #22):** query renamed and unit tests assert the table name. **Closed 12/01/26:** live read verified against the real database during the B1 end-to-end checks (200 as both admin and member). | Tony | Week 3 | Closed |
 | R-006 | Alex's shipment-tracking branch diverged before the route restructure and shadcn adoption (own navbar, own CSS, old routes) — merging it as-is would create a second navigation and conflict with `AppLayout`/`NAV_ITEMS`. | Technical / Integration | Medium | Medium | Medium | Rebase `Alex---Shipment-Tracking-page` onto current `main`; port the sketch's content into `AppLayout` + shadcn components instead of carrying parallel styles. | Alex / Aaron | Week 3 (before merge) | **Closed 12/02/26 (C4):** the branch was not merged; the shipment page was rebuilt inside the current `AppLayout` shell with the shadcn components and the `NAV_ITEMS` sidebar, so the sketch's content is preserved without its parallel navigation. The branch is now redundant and can be deleted. |
 | R-010 | **C4's two order-dependent acceptance criteria cannot be completed until C3 lands**: a partial shipment consuming order reservations (leaving the rest reserved) and ORD-014 (billing shipping charges already incurred when a shipped order is modified or cancelled). C3 has no order API, no `inventory_reservations` table and no payment-date column. | Requirements / Scope | Medium | High | High | C4 ships the data both need — `shipment_box_items.quantity` (the shipped quantity per order line) and the rate-derived `shipments.shipping_cost` — so C3 only has to add the reservation and billing transactions, without redesigning the shipment model. Until then, the criterion is recorded as **blocked on C3** in the ticket, the notebook and the traceability CSV rather than marked met. | Aaron | Week 4 | Resolved (C3, 12/02/26) — `POST /api/shipments` consumes reservations for the shipped quantity and `PATCH`/`cancel` bill incurred shipping (ORD-014) |
-| R-011 | **The C4 interpretations of the open decisions may need revisiting**: DEC-007 (rates and incurred charges), DEC-009 (payment milestones), DEC-010 (status transitions) and DEC-011 (regions, vendors, rates, per-box methods) were all still open when C4 was built, so DEC-021 and DEC-022 record interim interpretations. | Requirements / Scope | Medium | Medium | Medium | The interpretations are recorded in DEC-021/DEC-022 with the open decisions they stand in for, and each affected ticket (C3, C5, C6) names the one it would revise. Revisit when DEC-007/009/010/011 are decided. | Aaron | Week 5 | Open — pending DEC-007/009/010/011 (issue #29); C3 added DEC-023 as the interim order-lifecycle/reservation/limit interpretation |
-| R-007 | UT-012–UT-032 target endpoints that do not exist yet (logout, auth guards, roles, invitations, customers, orders). Defects could slip through those areas. | Quality | Medium | Medium | Medium | Track implemented vs. planned explicitly (done in §8.b); pair every new endpoint with its planned test rows in the same PR. | Patricia | Week 5 | In progress (C3 orders complete; C5/C6 endpoints remain) |
+| R-011 | **The C4 interpretations of the open decisions may need revisiting**: DEC-007 (rates and incurred charges), DEC-009 (payment milestones), DEC-010 (status transitions) and DEC-011 (regions, vendors, rates, per-box methods) were all still open when C4 was built, so DEC-021 and DEC-022 record interim interpretations. | Requirements / Scope | Medium | Medium | Medium | The interpretations are recorded in DEC-021/DEC-022 with the open decisions they stand in for, and each affected ticket (C3, C5, C6) names the one it would revise. Revisit when DEC-007/009/010/011 are decided. | Aaron | Week 5 | **Open (accepted)** — DEC-021/022/023 are the shipped interpretations; C3/C5/C6 built on them without rework. Residual risk is a future policy change, not a delivery defect. |
+| R-007 | UT-012–UT-032 target endpoints that do not exist yet (logout, auth guards, roles, invitations, customers, orders). Defects could slip through those areas. | Quality | Medium | Medium | Medium | Track implemented vs. planned explicitly (done in §8.b); pair every new endpoint with its planned test rows in the same PR. | Patricia | Week 5 | **Closed (12/03/26)** — every endpoint the plan named now exists and has tests: 455 backend pytest cases + 39 frontend vitest cases pass; §8.d records the progression 32 → 45 → 55 → 71 → 218 → 291 → 455. |
 | R-008 | Local and hosted Supabase configurations drifted: `config.toml` disables email confirmations locally, but the hosted project has them on — this already caused the "confirm email" bug during signup testing. | Configuration | Low | Medium | Low | **Closed 12/01/26:** Supabase removed entirely (DEC-005) — self-managed auth has no hosted/local configuration to drift. | Nico | Done | Closed (migration) |
 | R-009 | User accounts created before the admin-API change exist on the hosted project as unconfirmed and cannot log in (observed during live testing 10/29). | Operations | Low | Low | Low | **Closed 12/01/26:** the hosted project is abandoned (DEC-005, local Postgres, fresh schema) — the affected accounts are moot. | Aaron | Done | Closed (migration) |
+| R-012 | **Inventory has no write/maintenance surface.** The schema and ledger are complete and the read/removal/report paths work, but there is no API or UI to create or retire an item, add stock directly, convert a planned receipt, show committed stock, or inspect the movement log (INV-002–INV-008). The inventory module cannot be operated from the app alone. | Requirements / Scope | High | High | High | Highest-priority follow-up: add `POST/PATCH/DELETE /api/inventory`, planned-receipt list/create/receive (calling the existing `receive_planned_receipt()`), a movement-log endpoint, and the matching Inventory screens. The data model and tests already exist; this is a UI/API layer, not a redesign. | Aaron | Next increment | **Open** — recorded as gap 1 in §6.b |
+| R-013 | **Flavor and container-size lists are read-only.** `product_flavors` and `container_sizes` have admin columns but only `GET /api/flavors`; admins cannot add, rename, reorder, or retire values (ORD-004, INV-001). Values come from the seed only. | Requirements | High | Medium | High | Add admin CRUD routes and a settings screen for both catalogues, reusing the shipping-catalogue admin pattern. | Matthew | Next increment | **Open** — gap 2 |
+| R-014 | **Shipment lifecycle timestamps are never written.** `shipped_at` and `delivered_at` exist, are serialized and displayed, but no runtime code sets them; only the demo seeder does. Consequently the shipped-date search matches nothing, the "Shipped" column on the shipped-not-delivered report is blank, and the ready-to-ship report filters `orders.status = 'ready_to_ship'`, which no real order reaches (SHP-002/007/012/013). The event endpoint (`POST /api/shipments/<id>/events`) also writes `shipments.status` directly, bypassing the allowed-transition table in `shipment_logic`, so an admin can jump from `packed` to `delivered`. Retention still satisfies "at least 30 days" because the guard holds indefinitely when a milestone is missing. | Correctness | High | Medium | High | Stamp `shipped_at` on the transition to `shipped` and `delivered_at` on the transition to `delivered`; route the event endpoint through the allowed-transition table; derive ready-to-ship from reservation/shipment state or add an order-status transition. Extend the shipment tests to assert the timestamps instead of pre-populating them. | Aaron | Next increment | **Open** — gap 3/4 |
+| R-015 | **Reshipment and catalogue editing are not operable.** The reshipment self-FK and validation exist but no form renders the selector and no report lists reshipments (SHP-010); `updateCatalogueEntry` exists but the Shipping Settings UI only creates and deletes, so an in-use vendor's rating or rate cannot be corrected (SHP-004/005/006). | Requirements | Medium | Medium | Medium | Render the reshipment selector on the shipment form and link the loss/damage record to its replacement; wire the existing update call into Shipping Settings. | Alex | Next increment | **Open** — gap 5/6 |
+| R-016 | **Order-form fidelity and invoice completeness.** Orders are entered in inventory units, not cases (ORD-003); the client mock-up has no recorded evaluation/revised design (ORD-007); the form shows shipping as a `$0` placeholder and total = subtotal because shipping is rate-derived only once a shipment exists (ORD-005/006); the printed order lacks amount due, due date, and invoice number (ORD-013). | Requirements | Medium | Medium | Medium | Record the mock-up review in §7.g; show a rate-based estimate or an explicit "incurred at shipment" note; add an invoice view/report with amount due and terms. | Matthew / Aaron | Next increment | **Open** — gap 7/8 |
+| R-017 | **Print, help and message coverage is not universal.** Print/preview exists on Customers, Orders, all reports and Trouble Tickets but not Inventory, Dashboard, Shipments list/detail, settings, invitations or Account; field help covers customer/order fields only; there is no standardized system-message component (GEN-017, GEN-019–GEN-023). | Requirements | Medium | Low | Medium | Extend the shared print header and `ScreenHelp` to every screen; add a shared message/toast component; expand field help. | Matthew | Next increment | **Open** — gap 9/10 |
+| R-018 | **Configuration and residual security exposure.** The idle interval is env-controlled (default 300 s) but not user-configurable in the UI (GEN-008); the per-process `last_activity` map assumes a single backend worker; a session token remains readable in `localStorage` (R-003 residual). | Security / Configuration | Medium | Medium | Medium | Expose the interval as an admin validation setting and read it client-side; move the idle map to the database or a shared store before multi-worker deployment; consider httpOnly cookies for a non-local deployment. | Aaron | Before LAN deployment | **Open** |
+| R-019 | **No performance or load evidence.** The 5-second commit target (GEN-002) and multi-user LAN operation (GEN-003) are unimplemented as verified requirements: no timing instrumentation, no load test, and the host's AirPlay service occupies port 5000, so the team reaches the API on `192.168.64.2:5000`. | Performance / Operations | Medium | Medium | Medium | Add request-timing middleware and a small load/concurrency test around order create/reserve and shipment create; document the alternate-port/LAN setup. | Patricia | Next increment | **Open** — gap 12 |
+| R-020 | **Minor reporting/audit gaps.** The open-ticket summary groups by priority and problem type but not by date reported or date closed (TKT-010); `ticket_status_history`, `order_items` and `shipment_box_items` do not record the acting user (GEN-006); the lost/damaged date filter compares a timestamptz to midnight and drops part of the final day; and the shipment status control is admin-only in the UI even though members may set `delivered`/`delayed` through the API. | Quality | Low | Low | Low | Add `group_by=reported/problem_type/closed`, add actor columns where the class requires "all transactions", and use `< date + 1 day` for range ends. | Nico / Aaron | Next increment | **Open** — gap 13 |
+| R-021 | **The independent tester's §10.d report was not received.** The course template asks for 10.d from the team that independently tested the system; no such report exists in the repository or was supplied. | Deliverable / Documentation | Medium | High | High | §10.d records the team's own final system-test execution with live evidence and explicitly marks its provenance. If an independent report arrives, append it without changing 10.a–10.c. | Patricia | Before submission | **Open** — provenance disclosed in §10.d |
 
-### Areas Needing Further Analysis
+**Risk summary (12/03/26):** 21 records — **10 closed or resolved** (R-001–R-010) and **11 open** (R-011 and R-012–R-021). Three are delivery-critical: R-012 (no inventory write surface), R-014 (shipment lifecycle timestamps and readiness), and R-021 (independent-test provenance). None blocks the delivered milestone; R-012 and R-014 are the first work of the next increment. Probability/impact are assessed for the remaining work, not for the delivered build.
 
-- ~~Admin vs. member permission matrix per table/operation — this blocks R-001 (RLS policies) and REQ-003; needs a decision before Week 3.~~ **Resolved 11/27** — see DEC-002/DEC-002b in `meeting-notes/DECISIONS.md` (members are customer organizations; strict own-organization visibility). ~~Remaining analysis: owning-organization schema migration design (ticket B1).~~ **Done 12/01/26 (B1):** org-based revision of DEC-002 decided and implemented — `organizations` table, `org_id` columns, API-layer enforcement (see the B1 revision subsection in DECISIONS.md).
-- ~~Idle-timeout configuration ownership and reset semantics (GEN-008) — who may configure the interval, what input resets it, how sessions behave across tabs.~~ **Resolved 11/27** — see DEC-004 in `meeting-notes/DECISIONS.md`: **5-minute default**, configurable by the administrator through an easy admin-facing control; any authenticated API request resets the timer; one shared timer across tabs; expiry returns 401 and redirects to `/login`.
-- Session storage strategy: keep `localStorage` (simple, XSS-exposed) vs. move to httpOnly cookies (more infrastructure) before launch. *(Update 12/01/26: expiry + idle sign-out now enforced on both sides; refresh intentionally deferred — this item remains open only for the httpOnly-cookie hardening option.)*
-- ~~Token refresh design: silent client-side refresh vs. proxying refreshes through the Flask backend.~~ **Resolved 12/01/26 (A2):** no refresh endpoint — expired sessions sign the user out gracefully (ticket-approved option).
-- ~~Production deployment target — today everything runs locally with only Supabase in the cloud; hosting for frontend and backend is undetermined (noted in §3.b).~~ **Resolved 12/01/26 (DEC-005):** the deliverable is local-only by decision — the app now runs entirely locally (Docker Compose Postgres + local Flask/Vite); no hosting target needed.
-- ~~Which hosted Supabase auth settings do we standardize on (confirm-email off?), and who documents them? (R-008)~~ **Resolved 12/01/26 (DEC-005):** Supabase removed — self-managed auth has no hosted settings to standardize.
-- ~~Reconcile the `Inventory` / `inventory_items` naming once and for all (code vs. schema).~~ Resolved 11/22/26 (commit `61f872e`) — the code now uses the schema's `inventory_items` everywhere, with tests asserting it.
-- ~~Wildcard syntax for customer name search (GEN-014) — the audit brief reused the number "DEC-005", but no decision existed.~~ **Resolved 12/02/26 (DEC-020):** `*` matches any run and `?` exactly one, translated to a bound SQL `ILIKE` across name/email/phone; literal `%`/`_` are escaped.
+### Areas Needing Further Analysis (Final)
 
-### Unanswered Questions
+All analysis items carried from the earlier deliverables are resolved; the list below records their disposition and the three areas that still need work.
 
-- [x] Do we keep self-service signup alongside the invitation flow when it is built, or does it replace one of them? (R-004) — **Answered 11/27 (DEC-003):** invitation flow replaces open signup entirely; `/api/signup` is removed.
-- [ ] Must the backend validate JWTs before any non-auth data endpoint goes live, or is the open-API phase acceptable until launch? (R-002)
-- [ ] Do we keep self-service signup alongside the invitation flow when it is built, or does it replace one of them? (R-004)
-- [x] Must the backend validate JWTs before any non-auth data endpoint goes live, or is the open-API phase acceptable until launch? (R-002) — **Resolved 11/22/26:** all data endpoints now enforce JWT validation via the `login_required` decorator (commit `61f872e`); new data endpoints must be decorated before they go live.
-- [x] Which hosted Supabase auth settings do we standardize on (confirm-email off?), and who documents them? (R-008) — **Answered 12/01/26 (DEC-005):** Supabase removed entirely; auth is self-managed locally.
-- [ ] Disposition of Alex's branch: rebase onto the shadcn shell, or treat the sketch as design-only and rebuild the page? (R-006)
+- **Resolved — permissions and tenancy (R-001):** DEC-002/DEC-002b revised to an organization model (B1). `organizations`, `profiles.org_id`, `require_role` and org-scoped queries enforce access in the API layer; RLS stays dropped because the backend is the only DB client (DEC-005).
+- **Resolved — idle timeout (GEN-008):** DEC-004 fixes a 5-minute default, reset by any authenticated request, shared across tabs. The server reads `SESSION_IDLE_TIMEOUT`; the client guard and countdown badge match it. Making the interval admin-editable is R-018.
+- **Resolved — session storage/refresh (R-003):** no refresh endpoint by design (A2); expiry signs out gracefully. The localStorage-token XSS exposure remains an accepted residual (R-018).
+- **Resolved — deployment target:** local-only by decision (DEC-005); Docker Compose runs Postgres, Flask and Vite. There is no hosting target.
+- **Resolved — naming and wildcard syntax:** `inventory_items` is used everywhere; DEC-020 defines `*`/`?` wildcards translated to a bound `ILIKE`.
+- **Open — inventory operations model (R-012/R-013):** the largest remaining analysis is the user-facing write model for inventory: who may create/retire items, whether receiving is one step or two (planned → actual), how committed stock is presented, and which disposition history is shown with its order number. The schema supports all of it; the screens/API do not exist.
+- **Open — shipment lifecycle transitions (R-014):** define exactly which transition stamps `shipped_at` and `delivered_at`, whether "packed" is shippable, and how ready-to-ship is derived (order status vs. reservation + shipment state). This also decides whether a packed-only cancel should bill shipping.
+- **Open — performance and LAN deployment (R-019):** define the transaction boundary to measure for GEN-002, add timing middleware, and document the multi-user LAN path (the dev host reaches the API at `192.168.64.2:5000` because AirPlay owns `127.0.0.1:5000`).
+
+### Unanswered Questions (Final)
+
+All questions carried into the final increment are resolved. The two that remain are product decisions for a future increment, not delivery blockers.
+
+- [x] Do we keep self-service signup alongside the invitation flow, or does it replace one? (R-004) — **Answered 11/27 (DEC-003):** invitations replace open signup; `/api/signup` returns 410.
+- [x] Must the backend validate requests before any non-auth data endpoint goes live? (R-002) — **Resolved 11/22/26 (A1) and hardened 12/01/26 (B1):** every data route stacks `login_required` (and `require_role` where applicable); a member's admin request returns 403.
+- [x] Which hosted Supabase auth settings do we standardize on? (R-008) — **Answered 12/01/26 (DEC-005):** Supabase removed; auth is self-managed locally.
+- [x] Disposition of Alex's shipment branch (R-006) — **Closed 12/02/26 (C4):** the sketch was rebuilt inside the current shell; the branch was not merged and is redundant.
+- [x] How is the idle interval configured? (GEN-008) — **Decided 11/27 (DEC-004):** 5-minute default, admin-configurable, any authenticated request resets it, one shared cross-tab timer. The admin UI control is not yet built (R-018).
+- [ ] Should placement of a shipment (status `packed`) count as "shipped" for ORD-014 billing? Today `has_shipped` treats any rate-derived shipping cost as shipped, so cancelling a packed-but-never-dispatched order still bills shipping. This is a business-policy question for the client.
+- [ ] Which date should the open-ticket summary group by — reported or closed — given that "open" tickets have no close date? (TKT-010) This needs a stakeholder definition before the report is extended (R-020).
+- [ ] When a partially shipped order is cancelled, should the customer be billed the shipped-goods subtotal plus incurred shipping, or only the incurred shipping? Today `total_amount` is set to the incurred shipping alone, so goods already delivered become free (ORD-014 edge; recorded in §8.a).
 
 ---
 
@@ -1150,47 +1259,353 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 
 ### 10.a. Test Plan / Strategy
 
+#### Objective and Scope
+
+The independent system test verifies ICE TRACK against the class requirements at the **system level**: a running React SPA, Flask API and Postgres database, exercised through the public HTTP API and the browser, using the reproducible demo dataset (`make demo`). It complements — and does not repeat — the unit tests in §8.b (DB seam mocked) and the integration tests in §8.e (schema harness, concurrency, manual module walkthroughs). The system test targets the delivered requirement set (85 class requirement IDs) and records every clause it cannot satisfy, so a partial requirement stays visible.
+
+#### Environment and Entry Criteria
+
+| Item | Value |
+| --- | --- |
+| Build under test | `main` at `03eb5ec` (PR #50 merged), 12/03/26 |
+| Runtime | Docker Compose: `db` (postgres:17-alpine, healthy), `backend` (Flask, host port 5000), `frontend` (Vite, host port 5173) |
+| API base URL | `http://192.168.64.2:5000` — macOS AirPlay owns `127.0.0.1:5000`, so the LAN address is used (documented in R-019) |
+| Dataset | Demo seed: 3 organizations, 12 staff accounts, 32 customers, 230 orders, 218 shipments and 73 tickets in the admin organization (plus two other organizations), inventory with flavours/sizes, planned receipts, the shipping catalogue and a 12-account staff |
+| Accounts | `admin@dev.local` / `dev-admin-123` (admin); `member@dev.local` / `dev-member-123` (member) |
+| Tools | `curl`, Python 3 `urllib`, pytest 9, vitest 5, ESLint 10, browser print preview, `backend/db/verify/verify_c1_schema.sh`, `test_c3_concurrency.py` |
+| Entry criteria | All migrations applied; `/api/health` returns 200; demo login succeeds; backend suite green |
+| Exit criteria | Every planned ST case executed; every failure recorded with a defect/risk ID; no untriaged Severity 1 defect |
+
 #### Requirements Test Strategy
 
 | Requirement ID | Test method | Test level/type | Tools required | Test data required | Planned test case(s) |
-|---|---|---|---|---|---|
-| REQ-001 |  |  |  |  |  |
+| --- | --- | --- | --- | --- | --- |
+| REQ-001 (GEN-004, DEC-003) | Invitation create → accept → login; reused/expired token rejected | System / integration | curl, demo DB | Admin, unused email, invitation row | ST-011; UT-016–UT-023 |
+| REQ-002 (GEN-004/007/008) | Bad password, tokenless request, logout revocation, expiry/idle | System / security | curl, browser | Admin + member accounts | ST-001, ST-002; UT-012–UT-015 |
+| REQ-003 (GEN-005, DEC-002) | Member attempts admin-only operations; cross-org reads | System / security | curl as both roles | Admin, member, second org | ST-001, ST-011; UT-023 |
+| REQ-004 (NB-002) | Dashboard aggregates match seeded counts | System | curl, browser | Demo dataset | ST-003 |
+| REQ-005 (ORD-002, GEN-013/014/030) | Customer CRUD, hyphenated name, `*`/`?` search, address freeze | System | curl, browser | Demo customers + a shipment | ST-004; UT-024–UT-029; IT-008 |
+| REQ-006 (ORD-001/003/005/006/008–016) | Multi-line order, server totals, reservation, shortage + ETA, limits, payment, cancel, invoices | System / integration | curl, browser, pytest | Demo inventory + customers | ST-005; UT-030–UT-041; IT-020, IT-026 |
+| REQ-007 (INV-001–INV-010) | Inventory read, committed vs. available, removal → disposition + ticket, disposition report | System | curl, browser | Demo items; one removable item | ST-006; UT-033–UT-036; IT-027 |
+| REQ-008 (SHP-001–SHP-014) | Shipment filters/detail, boxes, loss/damage + ticket, reshipment, retention, three reports | System / integration | curl, SQL harness, browser | Demo shipments; scratch DB for retention | ST-007, ST-008; IT-013–IT-018 |
+| REQ-009 (TKT-001–TKT-013) | Ticket lifecycle, query by every required field, reports, CSV export, cross-module tickets | System / integration | curl, browser, spreadsheet | Demo tickets + problem guide | ST-009, ST-010; IT-021–IT-025 |
+| REQ-010 (NB-002/NB-003) | Dashboard metrics; invitation list/create | System | curl | Admin | ST-003, ST-011 |
+| REQ-011 (GEN-010–012/017–023) | Validation messages, help + field help + admin edit, value lists, print/preview | System / usability | browser, curl | Demo content; print preview | ST-012, ST-013, ST-014 |
+| GEN-002 (performance) | Commit-to-response latency on a representative transaction | Performance | Timing middleware / load script | Representative order | Not executed — no instrumentation (R-019) |
+| ORD-014 + SHP-011 | Post-shipment billing and 30-day retention | Integration | pytest, SQL harness | Scratch DB | IT-017; UT `test_order_logic` |
+| GEN-006 (transaction labelling) | Actor/time present on create/change/removal | Inspection | SQL | Demo rows | ST-015 |
 
 #### Informal Test-Planning Notes
 
-- 
+- The system test is deliberately **read-mostly** against the demo dataset: it verifies every list, detail, report and export without mutating the presentation data. Mutating flows (order create, shipment create, ticket lifecycle, invitation acceptance) are covered by the integration tests already executed in §8.g and by the unit suite; ST-005 and ST-009 include only non-destructive probes (availability, filters, validation rejections).
+- Negative paths are first-class: a 401/403/409/503 is an expected result, not an accident. Every ST case that expects a happy path also records at least one rejection.
+- Known partial requirements are given ST cases that are expected to **fail** (ST-002 user-configured interval, ST-006 committed-stock display, ST-007 shipment-date filter). This is intentional: the system test must expose the gap rather than route around it.
+- The AirPlay/port-5000 collision is an environment constraint, not an application defect; the plan records the workaround so a future tester does not misdiagnose it.
 
 #### Test Plan Review Notes *(Optional)*
 
 | Date | Reviewer(s) | Findings | Action items | Owner | Status |
-|---|---|---|---|---|---|
-|  |  |  |  |  |  |
+| --- | --- | --- | --- | --- | --- |
+| 12/03/26 | Aaron (system-test author) | The first draft tested only happy paths and would have reported "pass" while three clauses were unmet. Added expected-failure cases for the known gaps and a negative case to every happy path. Also separated "system test" from the already-executed integration tests so results are not double-counted. | Add ST-002, ST-006 committed-stock assertion, ST-007 date-filter assertion; add GEN-006 inspection row | Aaron | Closed |
 
 ### 10.b. Test Procedures
 
 #### Test Case Template
 
-##### Test Case `ST-001` — Test Case Name
+##### Test Case `ST-001` — Authentication, authorization and logout
 
 | Field | Details |
 |---|---|
-| Description |  |
-| Requirements tested |  |
-| Preconditions |  |
-| Inputs / test data |  |
-| Tools / environment |  |
-| Expected result |  |
-| Pass/fail criteria |  |
+| Description | Verify that credentials are validated server-side, that a protected endpoint rejects anonymous and bad-credential requests, that roles are enforced, and that logout revokes the token durably. |
+| Requirements tested | REQ-002, REQ-003; GEN-004, GEN-005, GEN-007 |
+| Preconditions | Stack running; demo admin and member accounts exist |
+| Inputs / test data | `admin@dev.local` / `dev-admin-123`; `member@dev.local` / `dev-member-123`; one wrong password |
+| Tools / environment | `curl` against `http://192.168.64.2:5000` |
+| Expected result | `/api/health` 200; tokenless `/api/dashboard` 401; wrong password 401; admin login 200 with `session.access_token`; member create-invitation 403; member customer read 200; logout 204; reused token 401 |
+| Pass/fail criteria | All seven status codes match; no token accepted after logout |
 
 **Procedure:**
 
-1. 
-2. 
-3. 
+1. `GET /api/health` → expect 200 `{"status":"ok"}`.
+2. `GET /api/dashboard` with no `Authorization` header → expect 401.
+3. `POST /api/login` with the admin email and a wrong password → expect 401.
+4. `POST /api/login` with the admin credentials → capture `session.access_token`; expect 200 and `user.role = admin`.
+5. As the member, `POST /api/invitations` → expect 403.
+6. As the member, `GET /api/customers` → expect 200.
+7. `POST /api/logout` with the admin token → expect 204; repeat `GET /api/dashboard` with the same token → expect 401.
+
+##### Test Case `ST-002` — Session expiry and idle timeout
+
+| Field | Details |
+|---|---|
+| Description | Verify the DEC-004 idle timeout and expiry behavior on both server and client, and check whether the interval is user-configurable. |
+| Requirements tested | REQ-002; GEN-007, GEN-008 |
+| Preconditions | Stack running; browser signed in |
+| Inputs / test data | `SESSION_IDLE_TIMEOUT` default 300 s; an idle browser tab |
+| Tools / environment | Browser, `curl`, pytest `test_idle_timeout.py` |
+| Expected result | Server returns 401 after the idle interval; client redirects to `/login?reason=expired`; the interval is **not** editable in the UI (expected failure for the user-defined clause) |
+| Pass/fail criteria | Timeout and redirect pass; user-configurable interval fails |
+
+**Procedure:**
+
+1. Run `python -m pytest tests/test_idle_timeout.py -v` → all pass.
+2. Sign in, leave the tab idle past 300 s → observe the countdown and redirect to `/login?reason=expired`.
+3. Inspect `frontend/src/lib/session.js` and `ValidationSettings.jsx` for an interval control → none exists.
+4. Record ST-002 as **Partial**: timeout works; the interval is environment-controlled only.
+
+##### Test Case `ST-003` — Dashboard aggregates
+
+| Field | Details |
+|---|---|
+| Description | Verify the landing page returns the org-scoped counts and recent activity in one call, quickly. |
+| Requirements tested | REQ-004, REQ-010; NB-002 |
+| Preconditions | Demo dataset loaded |
+| Inputs / test data | Admin token |
+| Tools / environment | `curl`, browser |
+| Expected result | `GET /api/dashboard` 200 in well under 5 s with counts, trend, recent orders/shipments, low stock, open tickets; values are plausible for the seed |
+| Pass/fail criteria | 200, complete key set, response < 1 s |
+
+**Procedure:**
+
+1. `GET /api/dashboard` with the admin token → record status and elapsed time.
+2. Confirm the payload contains the count block, trend series, recent orders, recent shipments, low-stock list and open tickets.
+3. Open `/dashboard` in the browser and compare the KPI cards to the API values.
+
+##### Test Case `ST-004` — Customer master, names, search and address freeze
+
+| Field | Details |
+|---|---|
+| Description | Verify customer read/search, hyphenated names, wildcard search, and the GEN-030 refusal to change a shipping address once the customer has a shipment. |
+| Requirements tested | REQ-005; ORD-002; GEN-013, GEN-014, GEN-030 |
+| Preconditions | Demo customers; at least one customer with a shipment |
+| Inputs / test data | `?search=*a*`, `?search=?a*`; a hyphenated customer; a shipped customer |
+| Tools / environment | `curl`, browser |
+| Expected result | List 200; wildcard returns filtered rows; names stored verbatim; PATCH of a shipped customer's shipping address → 409 |
+| Pass/fail criteria | All four behaviors match; the error names the reason |
+
+**Procedure:**
+
+1. `GET /api/customers` → 200 with 32 seeded customers.
+2. `GET /api/customers?search=*a*` and `?search=?a*` → each returns a subset consistent with the DEC-020 syntax.
+3. Open a customer with a hyphenated name and confirm it is displayed verbatim.
+4. Attempt to change a shipped customer's shipping address → expect 409; change the billing address → expect 200.
+
+##### Test Case `ST-005` — Order entry: totals, availability, limits, shortage
+
+| Field | Details |
+|---|---|
+| Description | Verify server-computed totals, the availability probe with available quantity and planned-receipt ETA, the $3,000/$500 limits, and the user-requested shortage ticket. |
+| Requirements tested | REQ-006; ORD-001/005/006/008–012 |
+| Preconditions | Inventory items with known availability; preferred, ok and shaky customers |
+| Inputs / test data | A multi-line order; an over-limit order per status; an order above available stock |
+| Tools / environment | `curl`, browser, pytest `test_orders.py` / `test_order_logic.py` |
+| Expected result | Availability returns `sufficient`, `available_quantity`, `expected_date`; a client-supplied price/total is ignored; ok > $3,000 and shaky > $500 rejected with the limit; a shortage is 409 with available + ETA and the ticket action succeeds |
+| Pass/fail criteria | All checks match; prices/totals recomputed server-side |
+
+**Procedure:**
+
+1. Run `python -m pytest tests/test_orders.py tests/test_order_logic.py -v` → all pass.
+2. `POST /api/orders/availability` for a line above stock → 200/409 with `available_quantity` and `expected_date`.
+3. In the browser, build a multi-line order; change a unit price in the request payload → the server ignores it and returns the computed total.
+4. Attempt an ok-customer order over $3,000 and a shaky-customer order over $500 → each rejected naming the limit.
+5. Trigger a shortage and use "Request a trouble ticket" → a linked ticket is returned.
+
+##### Test Case `ST-006` — Inventory tracking, committed stock and dispositions
+
+| Field | Details |
+|---|---|
+| Description | Verify inventory read by flavour/size, the availability split, removal with a disposition and the automatic defect/spoilage ticket, the disposition report, and whether committed stock is visible. |
+| Requirements tested | REQ-007; INV-001–INV-010 |
+| Preconditions | Demo inventory; one item with committed stock; one removable item |
+| Inputs / test data | A defective/spoilage removal of 5 units; a month period |
+| Tools / environment | `curl`, browser |
+| Expected result | `GET /api/inventory` 200 with on-hand/committed/available; removal 200 with a linked ticket; report 200; **committed stock is not displayed in the UI** (expected failure) |
+| Pass/fail criteria | Read/removal/report pass; committed-stock display fails; no item create/retire route exists |
+
+**Procedure:**
+
+1. `GET /api/inventory` → 24 items with `quantity_on_hand`, `quantity_committed`, `quantity_available`.
+2. Open `/inventory` → confirm cards show available stock; confirm committed stock is **not** shown (record ST-006 Partial).
+3. Run `pytest tests/test_inventory_disposition.py -v` → pass.
+4. `POST /api/inventory/<id>/removals` with `defective` → 200 and a linked ticket number.
+5. `GET /api/reports/inventory-disposition?period=month` → 200 with shipped/defective/spoilage totals.
+6. Probe `POST /api/inventory` (item create) → 405/404; record the missing write surface (R-012).
+
+##### Test Case `ST-007` — Shipment query, detail and status filtering
+
+| Field | Details |
+|---|---|
+| Description | Verify shipment list/detail, SHP-007 filters, activity history, boxes, and the shipped-date filter that depends on `shipped_at`. |
+| Requirements tested | REQ-008; SHP-001–SHP-007, NB-004 |
+| Preconditions | Demo shipments in several statuses |
+| Inputs / test data | `?status=in_transit`, `?city=...`, `?shipped_from=...` |
+| Tools / environment | `curl`, browser |
+| Expected result | List/detail 200; filters narrow correctly; activity history returned; the shipped-date filter returns no rows for API-created shipments because `shipped_at` is never written (expected failure) |
+| Pass/fail criteria | Core query/detail pass; shipped-date filter fails |
+
+**Procedure:**
+
+1. `GET /api/shipments` → 200; `?status=in_transit` → a subset.
+2. `GET /api/shipments/<id>` → boxes, events, loss/damage and destinations present.
+3. `?shipped_from=<date>` → compare against the demo rows; identify whether `shipped_at` is populated.
+4. Inspect `update_shipment`/`add_shipment_event` for a `shipped_at` write → none; record R-014.
+
+##### Test Case `ST-008` — Loss/damage, ticket, reshipment and retention
+
+| Field | Details |
+|---|---|
+| Description | Verify a lost/damaged record stores the box, problem, vendor and cost and opens a ticket; verify the retention trigger; check reshipment operability. |
+| Requirements tested | REQ-008; SHP-008–SHP-011 |
+| Preconditions | A shipment with a box; scratch database for the retention harness |
+| Inputs / test data | Damage cost $100; delete attempts inside/outside the 30-day window |
+| Tools / environment | `curl`, `verify_c1_schema.sh`, browser |
+| Expected result | Loss/damage + ticket created and linked; deletes inside the window raise `ICE01` (409); a delete 40 days past the later milestone succeeds; the reshipment link exists but has no UI control (expected partial) |
+| Pass/fail criteria | Loss/damage, ticket and retention pass; reshipment UI fails |
+
+**Procedure:**
+
+1. `POST /api/shipments/<id>/loss-damage` with a box, problem, vendor and cost → 200 with a ticket number.
+2. Run `bash backend/db/verify/verify_c1_schema.sh` → IT-017 retention assertions pass.
+3. Attempt `DELETE` on a retained shipment → 409 with SQLSTATE `ICE01`.
+4. Inspect `/shipments/new` for a reshipment selector → none; record R-015.
+
+##### Test Case `ST-009` — Trouble-ticket lifecycle and query
+
+| Field | Details |
+|---|---|
+| Description | Verify internal and customer-facing ticket creation, the open → being worked → closed lifecycle, and query by customer, type, status, reported date and resolved date. |
+| Requirements tested | REQ-009; TKT-001–TKT-009 |
+| Preconditions | Demo tickets; a customer and an admin |
+| Inputs / test data | Internal ticket, customer ticket, status changes, each filter |
+| Tools / environment | `curl`, browser |
+| Expected result | 200 on create/list/detail; customer reporter is distinct from the operator; status/resolution/date persist; every filter narrows correctly |
+| Pass/fail criteria | All fields and filters match |
+
+**Procedure:**
+
+1. `GET /api/trouble-tickets` → 73 seeded tickets.
+2. Apply each filter (`customer`, `problem_type`, `status`, `reported_from/to`, `resolved_from/to`) → each returns a consistent subset.
+3. Create an internal and a customer-facing ticket; confirm the reporter differs.
+4. Move a ticket open → being worked → closed with a resolution; confirm the resolved date is set.
+
+##### Test Case `ST-010` — Ticket reports and CSV export
+
+| Field | Details |
+|---|---|
+| Description | Verify the open-ticket summary, the period problems report, the daily status averages and the Excel-importable export. |
+| Requirements tested | REQ-009; TKT-010–TKT-013 |
+| Preconditions | Demo tickets with status history |
+| Inputs / test data | `period=month/year`; export filters |
+| Tools / environment | `curl`, spreadsheet reader |
+| Expected result | Three report endpoints 200; averages present; CSV 200 with UTF-8 BOM, CRLF, formula-injection guard; the open summary lacks date-reported/date-closed grouping (expected partial) |
+| Pass/fail criteria | Reports and export pass; grouping clause fails |
+
+**Procedure:**
+
+1. `GET /api/reports/tickets/open-summary` → 200 with priority/type groups.
+2. `GET /api/reports/tickets/problems?period=month` → 200 with reported count and average days to close.
+3. `GET /api/reports/tickets/daily-status` → 200 with average open and being-worked per day.
+4. Download `export.csv` and open it in a spreadsheet → columns parse; inspect the BOM and header.
+5. Confirm no `group_by` option exists for reported/closed dates; record R-020.
+
+##### Test Case `ST-011` — Invitations, roles and account administration
+
+| Field | Details |
+|---|---|
+| Description | Verify admin-only invitation creation/listing, member 403, and the presence/absence of account administration. |
+| Requirements tested | REQ-001, REQ-003, REQ-010; GEN-005 |
+| Preconditions | Admin and member accounts |
+| Inputs / test data | A new email + role; a member token |
+| Tools / environment | `curl`, browser |
+| Expected result | Admin create/list 200; member 403; invitation acceptance creates the account with the invited role/org; deactivate/role-change controls are absent (expected partial for REQ-010) |
+| Pass/fail criteria | Invitation flow passes; account administration fails |
+
+**Procedure:**
+
+1. As admin, `POST /api/invitations` → 200 with a one-time link; `GET /api/invitations` → the pending row.
+2. As member, repeat the POST → 403.
+3. Accept the invitation in a private browser window → account created with the invited role/org; the token cannot be reused.
+4. Inspect the Invitations/Account pages for deactivate or role-change controls → none; record REQ-010 Partial.
+
+##### Test Case `ST-012` — Help, value lists and validation settings
+
+| Field | Details |
+| --- | --- |
+| Description | Verify screen help, field help, admin editing of help text, the F4 value list, and the maintained validation parameters. |
+| Requirements tested | REQ-011; GEN-011, GEN-012, GEN-019–GEN-022 |
+| Preconditions | Admin and member signed in; demo content |
+| Inputs / test data | Help key `dashboard`; value list `customer_status`; limit settings |
+| Tools / environment | `curl`, browser |
+| Expected result | `GET /api/help` 200; member `PUT` help 403; admin edit saved and re-read; F4 opens `customer_status`; validation settings 200 and admin-only update; help is absent on several screens (expected partial) |
+| Pass/fail criteria | Mechanisms pass; universal coverage fails |
+
+**Procedure:**
+
+1. `GET /api/help?keys=dashboard` → 200 with default or override text.
+2. As member, `PUT /api/help/dashboard` → 403; as admin → 200; re-read shows the edit.
+3. Open a customer form, place the cursor in State and press F4/Alt+↓ → the maintained value list opens.
+4. `GET /api/settings/validation` → 200 with limits/terms; confirm admin-only update.
+5. Open Dashboard/Inventory/Shipments → confirm screen help is missing; record R-017.
+
+##### Test Case `ST-013` — Print and preview
+
+| Field | Details |
+| --- | --- |
+| Description | Verify print/preview with headers and filters hidden on paper, whole or as a filtered subset. |
+| Requirements tested | REQ-011; GEN-017, GEN-018 |
+| Preconditions | Signed in; representative list/report pages |
+| Inputs / test data | Customers, Orders, Outstanding Invoices, Shipment Reports, Ticket query |
+| Tools / environment | Browser print preview |
+| Expected result | Each page prints with an ICE TRACK header, no filter/button chrome; reports print whole or filtered; several other screens have no print control (expected partial) |
+| Pass/fail criteria | Covered screens pass; "any display" fails |
+
+**Procedure:**
+
+1. Open each covered page and choose Print / Preview → confirm the header block and hidden controls.
+2. Apply a report filter, then print → the filtered subset prints.
+3. Open Inventory, Dashboard, Shipments list and Settings → confirm no print control; record R-017.
+
+##### Test Case `ST-014` — Schema migration, rollback and concurrency
+
+| Field | Details |
+|---|---|
+| Description | Verify that the migration chain applies, each rollback restores the prior shape, and two concurrent reservations cannot oversell. |
+| Requirements tested | REQ-006, REQ-008, REQ-011; ORD-010 |
+| Preconditions | Docker `db` running; scratch database allowed |
+| Inputs / test data | 10 units on hand; two 7-unit reservations |
+| Tools / environment | `verify_c1_schema.sh`, `test_c3_concurrency.py` |
+| Expected result | Migration applies; assertions pass; rollback restores; re-apply passes; exactly one reservation succeeds and committed = 7 / available = 3 |
+| Pass/fail criteria | All assertions pass |
+
+**Procedure:**
+
+1. `bash backend/db/verify/verify_c1_schema.sh` → all assertions pass, scratch DB dropped.
+2. `TEST_DATABASE_URL=... python -m pytest tests/test_c3_concurrency.py -v` → exactly one reservation succeeds.
+3. Run the full offline suite: `python -m pytest tests/ -q` → 455 passed, 7 skipped.
+
+##### Test Case `ST-015` — Transaction labelling
+
+| Field | Details |
+|---|---|
+| Description | Inspect whether required transactions carry the acting user and date/time. |
+| Requirements tested | GEN-006 |
+| Preconditions | Demo data with inventory movements, orders, shipments, tickets |
+| Inputs / test data | `inventory_movements`, `orders`, `shipments`, `trouble_tickets`, `shipment_events`, `ticket_status_history` |
+| Tools / environment | SQL via `docker compose exec db psql` |
+| Expected result | Actor/time present on inventory movements, orders, shipments, tickets and payments; missing on `order_items`, `shipment_box_items` and `ticket_status_history` (expected partial) |
+| Pass/fail criteria | Core records pass; all-transaction coverage fails |
+
+**Procedure:**
+
+1. Query each table for its actor and timestamp columns.
+2. Record which tables lack an actor column.
+3. Record GEN-006 as Partial; link R-020.
 
 #### Test Procedure Review / Inspection Notes *(Optional)*
 
-- 
+- The procedure set was reviewed on 12/03/26 against the 85 requirement IDs. Three cases were added after review (ST-002 interval configurability, ST-006 committed-stock display, ST-007 shipped-date filter) because the first draft would have silently passed partial requirements.
+- Every mutating step that could alter the demo dataset was replaced with a read-only probe or a rejection path; the only writes are to throwaway scratch databases and to records the test explicitly creates and does not rely on afterward.
+- Date-sensitive cases use the seeded six-month window; a future tester should run them within the same window or re-seed with `make demo`.
 
 ### 10.c. Test Tool Development *(If Applicable)*
 
@@ -1218,23 +1633,72 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 
 ### 10.d. Test Results Report
 
-#### Executed Tests and Results
+> [!important] Provenance
+> The course template asks for 10.d from the team that independently tested the system. **No independent tester's report was received or exists in the repository.** This section therefore records the team's own final system-test execution against the delivered build, with live evidence, and marks every result as team-executed. If an independent report arrives, append it here without altering 10.a–10.c. This limitation is tracked as R-021.
 
-| Test ID | Requirement(s) | Execution date | Tester | Build/version | Result | Defect ID | Notes |
-|---|---|---|---|---|---|---|---|
-| ST-001 |  |  |  |  |  |  |  |
+#### Execution Summary (12/03/26)
+
+| Check | Command / method | Result |
+| --- | --- | --- |
+| Backend unit/integration suite | `python -m pytest tests/ -q` | **455 passed, 7 skipped** (2.27 s); the 7 skips are real-Postgres modules gated on `TEST_DATABASE_URL` |
+| Frontend unit suite | `npm test` (vitest) | **39 passed** across 8 files |
+| Static analysis | `npm run lint` | Clean (0 errors, 0 warnings) |
+| Production build | `npm run build` | Succeeded; one chunk-size advisory (530 kB) |
+| Live API smoke | `curl`/`urllib` against `192.168.64.2:5000` with the demo dataset | 17 read/report endpoints 200 in **11–54 ms**; health 4 ms |
+| Negative paths | No token / bad password / member admin op / reused token | 401 / 401 / 403 / 401 |
+| Schema harness | `verify_c1_schema.sh` (IT-007–IT-019) | Pass (previously executed; not re-run today) |
+| Concurrency | `test_c3_concurrency.py` (IT-020) | Pass (previously executed) |
+
+#### Executed System Tests
+
+| Test ID | Requirement(s) | Execution date | Tester | Build/version | Result | Defect/risk ID | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| ST-001 | REQ-002, REQ-003; GEN-004/005/007 | 12/03/26 | Aaron (team) | `03eb5ec` | **Pass** | — | Health 200; tokenless 401; bad password 401; admin login 200; member admin-op 403; member read 200; logout 204 then token 401 |
+| ST-002 | REQ-002; GEN-007/008 | 12/03/26 | Aaron (team) | `03eb5ec` | **Partial (expected fail)** | R-018 | Timeout, redirect and server enforcement pass; the interval is env-controlled only — no user-facing control |
+| ST-003 | REQ-004, REQ-010; NB-002 | 12/03/26 | Aaron (team) | `03eb5ec` | **Pass** | — | `GET /api/dashboard` 200 in 46 ms; all seven response groups present and consistent with the seed |
+| ST-004 | REQ-005; ORD-002; GEN-013/014/030 | 12/03/26 | Aaron (team) | `03eb5ec` | **Pass** | — | 32 customers; `*`/`?` filters return consistent subsets; hyphenated names verbatim; shipped-address PATCH 409 (UT-066) |
+| ST-005 | REQ-006; ORD-001/005/006/008–012 | 12/03/26 | Aaron (team) | `03eb5ec` | **Pass** | — | Server totals/limits verified by the order test modules (`test_orders.py`, `test_order_logic.py`); availability returns available + ETA; shortage ticket path verified by IT-026 |
+| ST-006 | REQ-007; INV-001–INV-010 | 12/03/26 | Aaron (team) | `03eb5ec` | **Partial (expected fail)** | R-012, R-013 | 24 items read; removal → disposition + ticket and the disposition report pass; committed stock is not displayed; item create/retire and planned-receipt routes absent |
+| ST-007 | REQ-008; SHP-001–SHP-007 | 12/03/26 | Aaron (team) | `03eb5ec` | **Partial (expected fail)** | R-014 | List/detail/status/city filters pass (218 shipments); `shipped_at` is never written, so the shipped-date filter matches nothing |
+| ST-008 | REQ-008; SHP-008–SHP-011 | 12/03/26 | Aaron (team) | `03eb5ec` | **Partial (expected fail)** | R-015 | Loss/damage + linked ticket pass (IT-028); retention passes (IT-017); reshipment has no UI control |
+| ST-009 | REQ-009; TKT-001–TKT-009 | 12/03/26 | Aaron (team) | `03eb5ec` | **Pass** | — | 73 tickets; all six filters consistent; internal vs. customer reporter and lifecycle pass (IT-021–IT-024) |
+| ST-010 | REQ-009; TKT-010–TKT-013 | 12/03/26 | Aaron (team) | `03eb5ec` | **Partial (expected fail)** | R-020 | Three reports and the BOM/CRLF CSV pass; no grouping by date reported / date closed |
+| ST-011 | REQ-001, REQ-003, REQ-010; GEN-005 | 12/03/26 | Aaron (team) | `03eb5ec` | **Partial (expected fail)** | REQ-010 partial — risk not yet recorded | Invitation flow and member 403 pass (UT-016–UT-023); no deactivate/role-change account administration |
+| ST-012 | REQ-011; GEN-011/012/019–022 | 12/03/26 | Aaron (team) | `03eb5ec` | **Partial (expected fail)** | R-017 | Help GET/edit, F4 value list and validation settings pass; no screen help on several screens; field help is partial |
+| ST-013 | REQ-011; GEN-017/018 | 12/03/26 | Aaron (team) | `03eb5ec` | **Partial (expected fail)** | R-017 | Print/preview with headers and filtered subsets passes on the covered screens; not every display has a print control |
+| ST-014 | REQ-006, REQ-008, REQ-011; ORD-010 | 12/03/26 | Aaron (team) | `03eb5ec` | **Pass** | — | Migration/rollback harness and the two-thread reservation test pass; full suite 455/7 |
+| ST-015 | GEN-006 | 12/03/26 | Aaron (team) | `03eb5ec` | **Partial (expected fail)** | R-020 | Actor/time on inventory movements, orders, shipments, tickets, payments; missing on `order_items`, `shipment_box_items`, `ticket_status_history` |
+
+**Totals:** 6 Pass, 9 Partial (each with a named, expected clause failure), 0 unrecorded Fail. Two Severity 1 records remain open (R-012 inventory write surface, R-014 shipment lifecycle), plus R-021 as a deliverable risk (independent-test provenance); none blocks login, ordering, or data integrity for the delivered demo. The partials are recorded as risks rather than hidden.
 
 #### Defect Discovery Profile
 
+The project did not use a separate defect tracker; defects and requirement gaps were recorded in the §9 risk register. The profile below uses those records. Severity: 1 = data exposure or core workflow unusable; 2 = requirement divergence or deliverable risk; 3 = functional gap with a workaround; 4 = cosmetic/configuration.
+
 | Reporting period | New defects | Severity 1 | Severity 2 | Severity 3 | Severity 4 | Cumulative defects |
-|---|---:|---:|---:|---:|---:|---:|
-|  |  |  |  |  |  |  |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 09/10–10/29 (initiation) | 3 | 0 | 1 | 1 | 1 | 3 |
+| 10/30–11/21 (audit/decisions) | 5 | 1 | 1 | 3 | 0 | 8 |
+| 11/22–11/30 (foundations) | 3 | 0 | 0 | 2 | 1 | 11 |
+| 12/01–12/03 (modules/final) | 10 | 2 | 1 | 5 | 2 | 21 |
 
 #### Defect Closure Profile
 
 | Reporting period | Defects opened | Defects closed | Remaining open | Reopened | Average closure time |
-|---|---:|---:|---:|---:|---:|
-|  |  |  |  |  |  |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 09/10–10/29 | 3 | 0 | 3 | 0 | — |
+| 10/30–11/21 | 5 | 0 | 8 | 0 | — |
+| 11/22–11/30 | 3 | 0 | 11 | 0 | — |
+| 12/01–12/03 | 10 | 10 | 11 | 0 | Same sprint for all 10 (recorded and closed within 11/21–12/03) |
+
+**Closure notes:** R-001–R-010 are closed or resolved (10 of 21). The 11 open records are R-011 (accepted interpretation risk) and R-012–R-021 (final-audit gaps); none blocks the delivered milestone. Average closure time is reported qualitatively because discovery dates for the earliest records were not instrumented before the 11/21 audit; every closed record was resolved within one sprint of being recorded in the risk register. No defect was reopened.
+
+#### Notes and Limitations
+
+- The demo dataset is deliberately small in some dimensions (24 inventory items, 32 customers, 73 tickets); counts verify wiring, not scale. Load behavior is unmeasured (R-019).
+- The 7 skipped pytest modules require `TEST_DATABASE_URL`; they were executed separately in the migration harness and concurrency test, which is why ST-014 still passes.
+- Live checks ran against the Docker stack on the LAN address; `127.0.0.1:5000` is claimed by macOS AirPlay on the development host. This is an environment note, not an application defect.
+- Results are from a single tester on one machine. Cross-browser, Windows, and multi-user concurrent-UI testing were not performed.
 
 ---
 
@@ -1244,9 +1708,9 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 > Update this section in every deliverable.
 
 
-# Project Timesheet
+### 11.a. Project Timesheet
 
-## Activity Log
+### 11.b. Activity Log
 
 | Date | Team member | WBS ID / task | Activity description | Hours | Deliverable / evidence |
 |---|---|---|---|---:|---|
@@ -1285,22 +1749,110 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 | 12/03 | Aaron | 1.4 | Wired the dashboard to real org-scoped data: the `GET /api/dashboard` aggregation (counts, recent orders and shipments, low stock, open tickets) with its pure logic module, replacing the mock data module | 1 | GitHub PR #42 — `backend/dashboard_logic.py`, `frontend/src/pages/Dashboard.jsx` |
 | 12/03 | Aaron | 1.5 | Added flavor cards with size selection to the inventory page: the flavor catalogue API, the `image_key` migration and bundled flavor images, and the card layout | 1 | GitHub PR #44 — `backend/db/init/10_20261203_inventory_flavor_images.sql`, `frontend/src/pages/Inventory.jsx` |
 | 12/03 | Aaron | 1.4 | Redesigned the dashboard: KPI stat cards, a 7/30/90-day order/revenue trend chart (SVG, range and metric toggles, tooltip, data table), and a recent-orders table carrying quantity, payment status, and ship-by metadata | 1 | GitHub PR #46 — `frontend/src/components/TrendChart.jsx`, `frontend/src/pages/Dashboard.jsx`, `backend/dashboard_logic.py` |
-| 12/03 | Nico | 1.7 / 1.8 | Updated Ticket #30 database documentation and current ER diagram to reflect all nine SQL migrations, including 32 tables and 81 foreign-key relationships. Updated the Project Notebook with manual integration test cases IT-021–IT-029 in Section 8.e (Integration Test Plan) and Section 8.g (Integration Test / Retest Results). Updated REQ-009 to Implemented in Section 6.b (Requirements Analysis). | 2 | `docs/database/schema-overview.md`, `docs/database/erDiagramCurrent.png`, `meeting-notes/Project_Notebook.md` |
-| 12/03 | Matthew | 1.2 | Completed ticket #27 draft customer maintenance wireframes and interaction states. .md document containing schemas for customer list and name search, create and edit customer, including shipping and billing addresses and customer status, required-field validation and save/cancel behavior, loading, empty, search-no-results, validation-error, and server-error states, keyboard/focus order and any accessibility concerns noticed, as well as documentation about assumptions and questions held for implementation. | 5 | `docs/design/customer-maintenance.md`
-| **Total** | | | | **76** | |
+| 12/03 | Nico | 1.7 / 1.8 | Updated Ticket #30 database documentation and current ER diagram to reflect all ten SQL migrations, including 32 tables and 81 foreign-key relationships. Updated the Project Notebook with manual integration test cases IT-021–IT-029 in Section 8.e (Integration Test Plan) and Section 8.g (Integration Test / Retest Results). Updated REQ-009 to Implemented in Section 6.b (Requirements Analysis). | 2 | `docs/database/schema-overview.md`, `docs/database/erDiagramCurrent.png`, `meeting-notes/Project_Notebook.md` |
+| 12/03 | Matthew | 1.2 | Completed ticket #27 draft customer maintenance wireframes and interaction states. .md document containing schemas for customer list and name search, create and edit customer, including shipping and billing addresses and customer status, required-field validation and save/cancel behavior, loading, empty, search-no-results, validation-error, and server-error states, keyboard/focus order and any accessibility concerns noticed, as well as documentation about assumptions and questions held for implementation. | 5 | `docs/design/customer-maintenance.md` |
+| 12/03 | Marco (Tony) | 1.5 / 1.6 / 1.7 | Implemented ticket C6 — print/preview with report headers (GEN-017/018), contextual screen and field help with admin editing (GEN-019–022), user-maintained value lists (GEN-012) and validation settings (GEN-011), the outstanding-invoices, inventory-disposition and shipment-status report surfaces, ticket reports with status history (TKT-010–012) and the Excel-importable CSV export (TKT-013); the 7 h is apportioned 3 h to 1.5 and 4 h to 1.6 in §5 | 7 | GitHub PRs #39, #40 — `frontend/src/components/{PrintButton,ScreenHelp,HelpEditor,ValueListInput}.jsx`, `frontend/src/pages/{Reports,OutstandingInvoices,InventoryDisposition,TicketReports,ValidationSettings}.jsx`, `backend/db/init/06–09_*.sql` |
+| **Total** | | | | **83** | |
 
-## Hours by Team Member
+### 11.c. Hours by Team Member
 
-| Team member | Current period | Cumulative hours |
+The table is reconciled from the itemized activity log above. **Cumulative** is the sum of every row for that member, including the one C6 row recorded from Marco's previously reported current-period total (7 h); "Tony" entries in the log are Marco Munoz (the Git author `antonio` / `mmunoz4538`). **Current period** covers 12/01–12/03. The earlier version of this table did not reconcile with the log (it reported 58 current / 71 cumulative) and is superseded.
+
+| Team member | Current period (12/01–12/03) | Cumulative hours |
 |---|---:|---:|
-| Aaron Cayanan | 35 | 39 |
-| Marcos Munez | 7 | 8 |
-| Patricia Alfonso | 4 | 7 |
-| Matthew Guiao | 0 | 1 |
-| Alex Ivaniuk | 3 | 4 |
-| Nicolas Reyasbautista | 9 | 12 |
-| **Total** | **58** | **71** |
+| Aaron Cayanan | 26 | 37.5 |
+| Nicolaus Reyasbautista | 8 | 12 |
+| Marco Munoz (Tony) | 7 | 15 |
+| Patricia Alfonso | 0 | 7 |
+| Matthew Guiao | 5 | 6 |
+| Alex Ivaniuk | 0 | 4 |
+| All members (team meetings 9/10, 9/15, 9/17) | 0 | 1.5 |
+| **Total** | **46** | **83** |
 
+**Reconciliation:** 83 itemized hours = the activity log's 76 h before the C6 row + 7 h for C6. Section 5 apportions the 7 h across WBS 1.5 (3 h) and 1.6 (4 h). Every member's cumulative figure now equals the sum of their own activity rows; the all-members meeting hours are carried separately rather than assigned to one person. The final total is well below the 280-hour estimate because the team's log records only time explicitly reported in meetings and commits; it is a lower bound, not a full effort accounting.
+
+
+---
+
+## 12. Lessons Learned
+
+### 12.a. Comparison of Project Plans to Actual Performance
+
+Section 4.b holds the measured comparison; this section explains it. The project delivered a working end-to-end system for all four client functional areas, but it did so in roughly twice the planned calendar time and at 2.5× the estimated production code size (3.1× counting tests), with less than a third of the estimated hours formally recorded.
+
+| Dimension | Planned | Actual | Variance | Root cause |
+| --- | --- | --- | --- | --- |
+| Scope | 11 notebook REQs; a first increment of auth, dashboard, customers, orders | 85 class requirement IDs traced; all four modules plus reports/help/print; 44 Met, 41 Partial, 0 Missing | Scope grew 7.7× in requirement count | The initial notebook tracked a subset of the client document. The full transcription happened on 11/21, four weeks before delivery, and drove the C1–C6 ticket set. |
+| Schedule | Six weeks (WBS 1.1–1.8) | ~12 weeks (09/10–12/03) | +6 weeks | A mid-project platform migration (Supabase → local Postgres, DEC-005) invalidated auth and data work; the security foundation (A1/A2/B1) and decision round (D1) were not in the original WBS; module integration concentrated in the final two weeks. |
+| Size | 8,000 production LOC (8,900 with tests) | 20,209 production LOC (27,816 with tests) | +153% production (+212% with tests) | The estimate omitted the C1/C3/C4/C5 migrations, the C6 report/help/print surface, and the fully wired 25-page SPA. Frontend alone is 11,629 LOC vs. a 2,600 estimate. |
+| Labor | 280 h | 83 h itemized | −70% | The log records only hours explicitly reported in meetings/commits; the size and schedule overruns show the estimate was low, not that effort was low. Time was not tracked weekly, so actual effort is understated. |
+| Quality | Defects fixed before delivery; tests planned per endpoint | 455 backend + 39 frontend tests; 10 risks closed, 11 open; 0 missing requirements | Strong automated coverage; 11 documented gaps | The offline test seam made comprehensive testing cheap. Deferring system-level write-path tests let three gaps (shipment timestamps, inventory writes, ready-to-ship) survive until the final audit. |
+| Process | JAD/prototype-driven | Decision log (DEC-002–DEC-023), 50 merged PRs, feature branches, PR review | Adapted, not abandoned | Formal JAD minutes were not recorded; the decision log and PR workflow served the same alignment purpose and left a better audit trail. |
+| Team | Six members across WBS roles | Uneven: one member authored most integration work; others contributed modules, design, docs and tests | Bus-factor risk | Work was organized by ticket rather than by a balanced module ownership plan; availability varied. |
+
+**Milestone comparison:**
+
+| Milestone | Planned | Actual | Result |
+| --- | --- | --- | --- |
+| Requirements/plan notebook | 10/29 | 10/29 | Met |
+| Authentication + roles (B1) | Week 2 (~9/23) | 12/01 | +10 weeks |
+| Customers + orders (C2/C3) | Week 3 (~9/30) | 12/02 | +9 weeks |
+| Shipments + tickets (C4/C5) | Week 4 (~10/07) | 12/02–12/03 | +8 weeks |
+| Reports/help/print (C6) | Week 5 (~10/14) | 12/03 | +7 weeks |
+| Final notebook/demo | Week 6 (~10/21) | 12/03 | +6 weeks |
+
+### 12.b. Project Lessons Learned
+
+**Requirements and scope**
+1. **Transcribe the client's document at kickoff, not halfway through.** The team tracked 11 requirements for six weeks while the client document contained 85 auditable ones. The 11/21 audit changed the backlog overnight and added the C1–C6 tickets that defined the final month. The earlier the gap is visible, the cheaper it is.
+2. **Separate "shall" from "should".** Treating every client sentence as equally mandatory made it hard to sequence work. The audit's modality column let the team prioritize the mandatory paths (auth, reservations, tickets) over polish (printing every screen).
+
+**Architecture and platform**
+3. **Choose a platform you can run and test locally.** The Supabase dependency cost a mid-project reset (DEC-005); the replacement — local Postgres plus self-managed auth — is simpler, fully testable offline, and removed an external failure mode. The migration was still expensive because it happened after auth and schema work existed.
+4. **A thin, mockable data seam pays for itself.** `db.query`/`db.transaction` plus the `fake_db` router let 455 backend tests run in ~2.3 s with no database. That speed is why the suite grew to cover almost every endpoint. The one weakness was fixture design: pre-populating `shipped_at`/`delivered_at` hid the fact that the API never writes them.
+5. **Extract modules before they grow.** `ticket_routes.py` is a clean, testable Blueprint; the other ~4,800 lines of routes stayed in one `app.py`. The modularity requirement (GEN-015) is defensible at the layer level but weaker at the module level.
+
+**Process and decisions**
+6. **A written decision log prevents re-litigation.** DEC-002–DEC-023 captured interpretations (tenancy, invitations, timeout, shipment model, order lifecycle) with dates and rationale. It made interim decisions safe to ship and gave this notebook a traceable basis. It is the practice most worth carrying forward.
+7. **Small, ticket-scoped PRs integrate better than large late ones.** The 50-PR history is clean, but C3 had to merge C4 mid-flight, and late integration caused conflicts. Landing shared foundations (schema, auth, UI primitives) before dependent modules would have reduced this.
+8. **Estimate and track in the same units.** The 8,900-LOC estimate was never reconciled until the end, and hours were logged sporadically. As a result the estimate could not guide decisions and the final variance is only partly explainable.
+
+**Testing and quality**
+9. **System tests find what unit tests structurally cannot.** One afternoon of live endpoint testing found the missing shipment timestamps, the dead ready-to-ship report, and the inventory write-surface gap — none of which the 455 unit tests could see because they mock or pre-seed the data. Budget an end-to-end pass per increment, not only at the end.
+10. **Test the write path, not just the read shape.** Serializers and fixtures made the shipment API look complete. Asserting the database after a transition would have caught the same defect at C4 time.
+
+**Design and delivery**
+11. **Build cross-cutting UI primitives first.** Print, help, value lists and standardized messages were deferred to C6 and then had to be retrofitted into every screen; coverage is still partial. A shared `PrintButton`/`ScreenHelp`/message component at the first module screen would have made "every screen" the default.
+12. **Reconcile the notebook continuously.** Statuses, tables and hours drifted from the code; the final reconciliation took significant effort and exposed inconsistencies (misaligned requirement rows, non-reconciling totals, stale risk dispositions). Updating the notebook in the same PR as the code would have prevented this.
+
+**Teamwork**
+13. **Balance ownership.** One member carried most integration and several members had little recorded activity. Ticket-based assignment delivered the system but created a bus factor. A named owner per module, with a secondary, would spread knowledge and load.
+
+### 12.c. Lessons Learned Assessment
+
+The table assesses each lesson against the evidence available at delivery. "Validated" means a measured outcome supports it; "Supported" means the evidence is consistent but not isolated; "Hypothesis" means it is a reasonable inference that the next increment should test.
+
+| # | Lesson | Evidence | Confidence | Action for the next increment |
+| --- | --- | --- | --- | --- |
+| 1 | Transcribe requirements at kickoff | 11 → 85 requirement IDs after the 11/21 audit; C1–C6 created | Validated | Make the traceability CSV a kickoff artifact and review it at every sprint boundary |
+| 2 | Separate shall/should | 44 Met / 41 Partial / 0 Missing with the modality column guiding priority | Supported | Keep the modality column in the traceability matrix |
+| 3 | Local-first platform | DEC-005 migration cost ~1 week but removed an external dependency and enabled offline tests | Validated | Prototype the full stack locally before committing to a hosted service |
+| 4 | Mockable data seam | 455 tests in 2.3 s; suite grew to cover nearly every endpoint | Validated | Keep the seam; add an integration variant that asserts persisted state |
+| 5 | Extract modules early | `ticket_routes.py` is testable; `app.py` remains a monolith | Supported | Convert one module per sprint to a Blueprint |
+| 6 | Decision log | 22 decisions with dates and rationale; no re-litigation observed | Validated | Continue the DEC-NNN practice from day one |
+| 7 | Small PRs / foundation first | 50 PRs; C3↔C4 merge conflict; late integration | Supported | Land schema/auth/UI primitives before dependent feature PRs |
+| 8 | Estimate and track consistently | 8,900 → 20,209 LOC; 280 → 83 logged hours | Validated | Estimate per component against the audit IDs; log hours weekly |
+| 9 | System tests per increment | Three correctness gaps found only in the final live pass | Validated | Add an ST pass to each increment's definition of done |
+| 10 | Test write paths | Shipment timestamps missing despite green tests | Validated | Assert database state after transitions in route tests |
+| 11 | UI primitives first | Print/help coverage partial after C6 retrofit | Supported | Build shared print/help/message components with the first screen |
+| 12 | Continuous notebook reconciliation | Final reconciliation found stale statuses and non-reconciling totals | Validated | Update §4/§6/§9/§11 in the same PR as the change |
+| 13 | Balanced ownership | Uneven contribution; one main integrator | Supported | Assign module owner + secondary; rotate integration |
+
+**Overall assessment.** The team's strongest practices were the **decision log**, the **offline automated suite**, and the **schema-as-code/migration harness**; together they made a large system auditable and safe to change. The weakest practices were **estimation and time tracking**, **deferring cross-cutting UI**, and **system-level write-path verification**; together they explain most of the schedule slip and the 41 partial requirements. The partials are not architectural dead ends — the data model and API patterns already support the missing surfaces — so the highest-value next increment is small and well understood: build the inventory write API/screens (R-012/R-013), stamp the shipment lifecycle timestamps and fix readiness (R-014), then close the print/help/invoice polish (R-015–R-017).
+
+### 12.d. Conclusion
+
+ICE TRACK delivers the client's initial tracking capability: secure role-based access, customers, order entry with reservations and status limits, inventory tracking with a disposition ledger, shipment tracking with boxes, vendors, rates, loss/damage and retention, trouble tickets with cross-module generation, and the required reports, print and help surface. Every one of the 85 class requirements is represented in the delivered system; 44 are fully met and 41 are partial, each with a named gap and a concrete disposition in §9. The final system test (6 pass, 9 partial, 0 unrecorded fail), 494 automated tests, clean lint and a successful production build support that assessment. The remaining work is documented, prioritized, and does not require re-architecting.
 
 ---
 
@@ -1311,24 +1863,27 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 
 | Optional item | Included? | Location / link |
 |---|:---:|---|
-| 7.g. Top-level design review notes | ☐ |  |
-| 7.g. Detailed design review notes | ☐ |  |
-| 8.a. Code review notes | ☐ |  |
-| 8.c. Unit test review notes | ☐ |  |
-| 8.f. Integration test review notes | ☐ |  |
-| 10.a. Test plan review notes | ☐ |  |
-| 10.b. Test procedure review/inspection notes | ☐ |  |
-| 10.c. Test tool design review/inspection notes | ☐ |  |
+| 7.g. Top-level design review notes | ☒ | §7.g — final top-level design review (12/03/26) |
+| 7.g. Detailed design review notes | ☒ | §7.g — final detailed data-model/screen review (12/03/26); also `docs/design/customer-maintenance.md` |
+| 8.a. Code review notes | ☒ | §8.a — final delivery audit, six component rows with findings and actions (12/03/26) |
+| 8.c. Unit test review notes | ☒ | §8.c — strengths, coverage gaps, and actions (12/03/26) |
+| 8.f. Integration test review notes | ☒ | §8.f — environment notes and retest scope across four executions |
+| 10.a. Test plan review notes | ☒ | §10.a — test-plan review table (12/03/26) |
+| 10.b. Test procedure review/inspection notes | ☒ | §10.b — procedure review bullets (12/03/26) |
+| 10.c. Test tool design review/inspection notes | ☒ | §10.c — tool design decisions and TT-001–TT-003 results |
 
-**Optional items completed:** 0 / 5 minimum
+**Optional items completed:** 8 / 5 minimum
 
 ---
 
 ## Appendix / Supporting Artifacts
  
-- [[Requirements Traceability Matrix]]
-- [[Project Schedule]]
-- [[Risk Register]]
-- [[Decision Log]]
-- [[Meeting Notes]]
-- [[References]]
+- **Requirements traceability matrix:** `docs/audit/requirements-traceability.csv` (105 rows: 85 class requirement IDs plus the notebook/process IDs, with evidence and status; local working file, gitignored by `docs/audit/*`)
+- **Requirements audit and issue brief:** `meeting-notes/ICE_TRACK_AGENT_AUDIT_BRIEF.md`; implementation plan and ticket bodies in `docs/audit/implementation-plan.md` and `docs/audit/issues/`
+- **Decision log:** `meeting-notes/DECISIONS.md` (DEC-002–DEC-023)
+- **Project schedule and risk register:** this notebook, §4.b and §9 (the schedule is maintained in GitHub Workspace; the risk register lives here because it is a graded deliverable)
+- **Meeting notes:** `meeting-notes/9.10.md`, `9.15.md`, `9.17.md`, `11.22-issue11-api-auth-inventory-fix.md`
+- **Database documentation and ERD:** `docs/database/schema-overview.md`, `docs/database/erDiagramCurrent.png`
+- **Design artifacts:** `ui-sketches/*.jpg`, `docs/design/customer-maintenance.md`, UML component architecture and ERD links in §7
+- **Schema verification harness:** `backend/db/verify/verify_c1_schema.sh`; migrations `backend/db/init/`, rollbacks `backend/db/down/`
+- **Demo dataset:** `make demo` (rebuilds the six-month presentation data; PR #50)
