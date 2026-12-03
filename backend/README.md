@@ -55,8 +55,18 @@ Ctrl + C
 
 ## Seed the dev organization and admin
 
-Accounts are created by invitation only (DEC-003). Until an admin exists,
-bootstrap one with the seed script (idempotent — safe to re-run):
+For a presentation-ready database, use the one-command demo seed from the
+repository root instead of this section:
+
+```bash
+make demo          # reset schema, apply migrations, load six months of demo data
+```
+
+See [DEMO.md](../DEMO.md) for accounts and a guided walkthrough.
+
+For a bare development database, accounts are created by invitation only
+(DEC-003). Until an admin exists, bootstrap one with the seed script
+(idempotent — safe to re-run):
 
 ```bash
 docker compose up -d db
