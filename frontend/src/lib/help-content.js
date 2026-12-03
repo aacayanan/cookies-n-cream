@@ -13,6 +13,14 @@ export const SCREEN_HELP = {
     title: "Customers",
     body: "Search and open customer records. Customer records are reused by orders, shipments, and trouble tickets. Use Print / Preview to print the current list.",
   },
+  "customer-detail": {
+    title: "Customer record",
+    body: "Contact details, addresses, and related orders and tickets for one customer. Admins can edit or delete the record. Use Print / Preview to print it.",
+  },
+  "customer-edit": {
+    title: "Edit customer",
+    body: "Change the customer's details and save. Fields marked * are required. Changing status changes the order-size limit for new orders.",
+  },
   "customer-new": {
     title: "Add customer",
     body: "Enter the customer's contact details and addresses. Fields marked * are required. Status controls the order-size limit applied when orders are entered.",

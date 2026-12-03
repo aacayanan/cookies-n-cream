@@ -2,18 +2,14 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, Pencil, Trash2 } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { StatusPill } from "@/components/StatusPill";
+import FormField from "@/components/FormField";
+import PrintButton from "@/components/PrintButton";
+import ScreenHelp from "@/components/ScreenHelp";
 import { isAdmin } from "@/lib/auth";
 import {
-  CUSTOMER_STATUS_HELP,
   customerToForm,
   deleteCustomer,
   getCustomer,
@@ -32,19 +28,9 @@ function displayDate(value) {
   return Number.isNaN(date.getTime()) ? "—" : date.toLocaleDateString();
 }
 
-function Field({ id, label, error, children }) {
-  return (
-    <div className="flex flex-col gap-2">
-      <Label htmlFor={id}>{label}</Label>
-      {children}
-      {error && <p className="text-xs text-destructive">{error}</p>}
-    </div>
-  );
-}
-
 function AddressBlock({ title, address, description }) {
   return (
-    <Card>
+    <Card data-print-card>
       <CardHeader className="border-b border-border pb-4">
         <CardTitle>{title}</CardTitle>
         {description && (
@@ -132,7 +118,9 @@ function CustomerDetail() {
     return (event) => {
       const value = event.target.value;
       setForm((prev) => ({ ...prev, [field]: value }));
-      setErrors((prev) => (prev[field] ? { ...prev, [field]: undefined } : prev));
+      setErrors((prev) =>
+        prev[field] ? { ...prev, [field]: undefined } : prev,
+      );
     };
   }
 
@@ -174,11 +162,7 @@ function CustomerDetail() {
   }
 
   async function handleDelete() {
-    if (
-      !window.confirm(
-        `Delete “${customer.name}”? This cannot be undone.`,
-      )
-    ) {
+    if (!window.confirm(`Delete “${customer.name}”? This cannot be undone.`)) {
       return;
     }
 
@@ -196,9 +180,7 @@ function CustomerDetail() {
   }
 
   if (status === "loading") {
-    return (
-      <p className="text-sm text-muted-foreground">Loading customer…</p>
-    );
+    return <p className="text-sm text-muted-foreground">Loading customer…</p>;
   }
 
   if (status === "notfound") {
@@ -239,8 +221,16 @@ function CustomerDetail() {
 
   return (
     <div>
+      <header data-print-only className="mb-6 border-b border-black pb-3">
+        <p className="text-sm font-semibold">ICE TRACK</p>
+        <p className="text-xs">
+          Customer record · printed {new Date().toLocaleDateString()}
+        </p>
+      </header>
+
       <Link
         to="/customers"
+        data-print-hide
         className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
       >
         <ArrowLeft className="size-4" aria-hidden="true" />
@@ -254,23 +244,29 @@ function CustomerDetail() {
           </h1>
           <StatusPill status={customer.status} />
         </div>
-        {!isEditing && isAdmin() && (
-          <div className="flex items-center gap-2">
-            <Button variant="outline" className="gap-2" onClick={handleEdit}>
-              <Pencil className="size-4" aria-hidden="true" />
-              Edit
-            </Button>
-            <Button
-              variant="destructive"
-              className="gap-2"
-              onClick={handleDelete}
-              disabled={isDeleting}
-            >
-              <Trash2 className="size-4" aria-hidden="true" />
-              {isDeleting ? "Deleting…" : "Delete"}
-            </Button>
-          </div>
-        )}
+        <div className="flex items-center gap-2" data-print-hide>
+          <ScreenHelp
+            screen={isEditing ? "customer-edit" : "customer-detail"}
+          />
+          {!isEditing && <PrintButton />}
+          {!isEditing && isAdmin() && (
+            <>
+              <Button variant="outline" className="gap-2" onClick={handleEdit}>
+                <Pencil className="size-4" aria-hidden="true" />
+                Edit
+              </Button>
+              <Button
+                variant="destructive"
+                className="gap-2"
+                onClick={handleDelete}
+                disabled={isDeleting}
+              >
+                <Trash2 className="size-4" aria-hidden="true" />
+                {isDeleting ? "Deleting…" : "Delete"}
+              </Button>
+            </>
+          )}
+        </div>
       </div>
       <p className="mt-2 text-sm text-muted-foreground">
         Added {displayDate(customer.created_at)}
@@ -288,36 +284,56 @@ function CustomerDetail() {
           <Card className="mt-6">
             <CardHeader className="border-b border-border pb-4">
               <CardTitle>Edit customer</CardTitle>
+              <p className="text-xs text-muted-foreground">
+                Fields marked <span className="text-destructive">*</span> are
+                required.
+              </p>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
-              <Field id="edit-name" label="Name" error={errors.name}>
+              <FormField
+                id="edit-name"
+                helpKey="customer.name"
+                label="Name"
+                error={errors.name}
+              >
                 <Input
                   id="edit-name"
                   value={form.name}
                   onChange={update("name")}
-                  aria-invalid={Boolean(errors.name)}
                 />
-              </Field>
+              </FormField>
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field id="edit-email" label="Email" error={errors.email}>
+                <FormField
+                  id="edit-email"
+                  helpKey="customer.email"
+                  label="Email"
+                  error={errors.email}
+                >
                   <Input
                     id="edit-email"
                     type="email"
                     value={form.email}
                     onChange={update("email")}
-                    aria-invalid={Boolean(errors.email)}
                   />
-                </Field>
-                <Field id="edit-phone" label="Phone">
+                </FormField>
+                <FormField
+                  id="edit-phone"
+                  helpKey="customer.phone"
+                  label="Phone"
+                >
                   <Input
                     id="edit-phone"
                     type="tel"
                     value={form.phone}
                     onChange={update("phone")}
                   />
-                </Field>
+                </FormField>
               </div>
-              <Field id="edit-status" label="Status">
+              <FormField
+                id="edit-status"
+                helpKey="customer.status"
+                label="Status"
+              >
                 <select
                   id="edit-status"
                   value={form.status}
@@ -328,14 +344,12 @@ function CustomerDetail() {
                   <option value="ok">OK</option>
                   <option value="shaky">Shaky</option>
                 </select>
-                <p className="text-xs text-muted-foreground">
-                  {CUSTOMER_STATUS_HELP}
-                </p>
-              </Field>
+              </FormField>
 
               <h3 className="text-sm font-medium">Shipping address</h3>
-              <Field
+              <FormField
                 id="edit-address-line-1"
+                helpKey="customer.address_line_1"
                 label="Address line 1"
                 error={errors.address_line_1}
               >
@@ -343,34 +357,49 @@ function CustomerDetail() {
                   id="edit-address-line-1"
                   value={form.address_line_1}
                   onChange={update("address_line_1")}
-                  aria-invalid={Boolean(errors.address_line_1)}
                 />
-              </Field>
-              <Field id="edit-address-line-2" label="Address line 2 (optional)">
+              </FormField>
+              <FormField
+                id="edit-address-line-2"
+                helpKey="customer.address_line_2"
+                label="Address line 2"
+              >
                 <Input
                   id="edit-address-line-2"
                   value={form.address_line_2}
                   onChange={update("address_line_2")}
                 />
-              </Field>
+              </FormField>
               <div className="grid gap-4 sm:grid-cols-3">
-                <Field id="edit-city" label="City">
-                  <Input id="edit-city" value={form.city} onChange={update("city")} />
-                </Field>
-                <Field id="edit-state" label="State">
+                <FormField id="edit-city" helpKey="customer.city" label="City">
+                  <Input
+                    id="edit-city"
+                    value={form.city}
+                    onChange={update("city")}
+                  />
+                </FormField>
+                <FormField
+                  id="edit-state"
+                  helpKey="customer.state"
+                  label="State"
+                >
                   <Input
                     id="edit-state"
                     value={form.state}
                     onChange={update("state")}
                   />
-                </Field>
-                <Field id="edit-postal" label="Postal code">
+                </FormField>
+                <FormField
+                  id="edit-postal"
+                  helpKey="customer.postal_code"
+                  label="Postal code"
+                >
                   <Input
                     id="edit-postal"
                     value={form.postal_code}
                     onChange={update("postal_code")}
                   />
-                </Field>
+                </FormField>
               </div>
 
               <h3 className="text-sm font-medium">Billing address</h3>
@@ -394,8 +423,9 @@ function CustomerDetail() {
 
               {!form.billingSame && (
                 <>
-                  <Field
+                  <FormField
                     id="edit-billing-line-1"
+                    helpKey="customer.billing_line_1"
                     label="Billing address line 1"
                     error={errors.billing_line_1}
                   >
@@ -403,46 +433,58 @@ function CustomerDetail() {
                       id="edit-billing-line-1"
                       value={form.billing_line_1}
                       onChange={update("billing_line_1")}
-                      aria-invalid={Boolean(errors.billing_line_1)}
                     />
-                  </Field>
-                  <Field
+                  </FormField>
+                  <FormField
                     id="edit-billing-line-2"
-                    label="Billing address line 2 (optional)"
+                    helpKey="customer.billing_line_2"
+                    label="Billing address line 2"
                   >
                     <Input
                       id="edit-billing-line-2"
                       value={form.billing_line_2}
                       onChange={update("billing_line_2")}
                     />
-                  </Field>
+                  </FormField>
                   <div className="grid gap-4 sm:grid-cols-3">
-                    <Field id="edit-billing-city" label="City">
+                    <FormField
+                      id="edit-billing-city"
+                      helpKey="customer.billing_city"
+                      label="City"
+                    >
                       <Input
                         id="edit-billing-city"
                         value={form.billing_city}
                         onChange={update("billing_city")}
                       />
-                    </Field>
-                    <Field id="edit-billing-state" label="State">
+                    </FormField>
+                    <FormField
+                      id="edit-billing-state"
+                      helpKey="customer.billing_state"
+                      label="State"
+                    >
                       <Input
                         id="edit-billing-state"
                         value={form.billing_state}
                         onChange={update("billing_state")}
                       />
-                    </Field>
-                    <Field id="edit-billing-postal" label="Postal code">
+                    </FormField>
+                    <FormField
+                      id="edit-billing-postal"
+                      helpKey="customer.billing_postal"
+                      label="Postal code"
+                    >
                       <Input
                         id="edit-billing-postal"
                         value={form.billing_postal}
                         onChange={update("billing_postal")}
                       />
-                    </Field>
+                    </FormField>
                   </div>
                 </>
               )}
 
-              <Field id="edit-notes" label="Notes">
+              <FormField id="edit-notes" helpKey="customer.notes" label="Notes">
                 <textarea
                   id="edit-notes"
                   value={form.notes}
@@ -450,7 +492,7 @@ function CustomerDetail() {
                   rows={3}
                   className={cn(fieldClasses, "h-auto resize-y py-2")}
                 />
-              </Field>
+              </FormField>
             </CardContent>
             <div className="flex justify-end gap-3 px-(--card-spacing) pb-(--card-spacing)">
               <Button type="button" variant="ghost" onClick={handleCancel}>
@@ -464,7 +506,7 @@ function CustomerDetail() {
         </form>
       ) : (
         <div className="mt-6 grid gap-4 lg:grid-cols-2">
-          <Card>
+          <Card data-print-card>
             <CardHeader className="border-b border-border pb-4">
               <CardTitle>Contact</CardTitle>
             </CardHeader>

@@ -37,7 +37,9 @@ function Customers() {
           })
           .catch((err) => {
             if (ignore) return;
-            setError(err instanceof Error ? err.message : "Unable to load customers");
+            setError(
+              err instanceof Error ? err.message : "Unable to load customers",
+            );
           })
           .finally(() => {
             if (!ignore) setLoading(false);
@@ -83,7 +85,8 @@ function Customers() {
           <CardTitle>Customer list</CardTitle>
           <CardAction>
             <span className="text-sm text-muted-foreground">
-              {customers.length} {customers.length === 1 ? "customer" : "customers"}
+              {customers.length}{" "}
+              {customers.length === 1 ? "customer" : "customers"}
             </span>
           </CardAction>
         </CardHeader>
@@ -166,4 +169,3 @@ function Customers() {
 }
 
 export default Customers;
-
