@@ -341,6 +341,128 @@ decision existed until now. The notebook's UT-028 (`search=Sm*` returns
 
 ---
 
+## DEC-021 — C4 shipment data model, catalogue scoping and cost derivation
+
+**Status:** Approved · **Date:** 2026-12-02 · **Approver:** aacayanan (C4 planning session)
+
+**Decision:** The shipment module's data model, recorded here because DEC-007,
+DEC-009, DEC-010 and DEC-011 are still open and this ticket had to decide
+enough to build. Where a decision here is an interim interpretation of an
+open decision, that is said plainly.
+
+### The catalogue
+
+- **`regions` is global reference data** — geography, like `product_flavors`.
+  Every role may read it; any organization's admin may write it.
+- **`shipping_methods`, `shipping_vendors` and `shipping_rates` are
+  org-scoped** (`org_id`). They are one organization's commercial
+  arrangements, not supplier-wide data, so one organization must not be able
+  to edit another's vendor list. This follows the DEC-002 org-scoped
+  revision.
+- **A vendor is authorized for a method when their `shipping_type` agrees**
+  and a `shipping_rates` row names that vendor, method and region. The rate
+  row *is* the authorization record; a rate whose `effective_from` is in the
+  future is not offered yet.
+- **`vendor_rating` is a separate enum** (`preferred`, `ok`, `poor`) from
+  `customer_status` (`preferred`, `ok`, `shaky`), because SHP-006 says the
+  vendor rating is distinct from the customer status and sharing one type
+  would let the two vocabularies drift into each other.
+
+### The shipment
+
+- **Boxes carry the shipping method** (`shipment_boxes.shipping_method_id`),
+  which is SHP-003: a shipment may mix methods and carriers, so the method
+  belongs to the box rather than to the order.
+- **Full-versus-partial fulfillment is derived, not stored.** The shipped
+  quantity per order line is `sum(shipment_box_items.quantity)`; a shipment
+  partially fulfills its order when that is less than `order_items.quantity`.
+  A stored flag would go stale as further boxes are added.
+- **The destination is snapshotted onto the shipment.** The shipped address
+  is frozen, so a later edit to the customer master cannot rewrite where the
+  goods went. GEN-030 goes further and refuses the edit outright — see
+  DEC-022.
+- **Tracking-number uniqueness becomes `(org_id, tracking_number)`.** The
+  baseline made it global, which under the org-scoped revision would let one
+  organization block another's carrier tracking number.
+- **A reshipment points at its original** via
+  `shipments.reshipment_of_shipment_id`, so the lineage is traceable from
+  either end.
+
+### Cost
+
+- **A shipping cost is always derived from the active rate.** A
+  client-supplied cost is ignored, the same rule C3 applies to order totals.
+  `shipment_boxes.shipping_cost` is the rate for that box;
+  `shipments.shipping_cost` is their sum. This is the figure ORD-014 will
+  bill when an order is modified or cancelled after shipment — the billing
+  itself is C3's, and **ORD-014 is deferred to C3**.
+
+### Retention
+
+- **Retention is a `BEFORE DELETE` trigger on `shipments`.** A shipment
+  cannot be deleted until 30 days past the **later** of full delivery and
+  receipt of payment; if either is missing, the milestone has not occurred
+  and the row is held. The trigger uses a custom SQLSTATE (`ICE01`) so the
+  API can answer with an honest 409 rather than a 500.
+- **The guard applies to the order cascade too.** `shipments.order_id` is
+  `ON DELETE CASCADE`, so deleting an order would erase the shipments with
+  it; the guard refuses that teardown while a shipment is still retained.
+- **`payment_received_at` is C4-owned for now.** ORD-015 (payment dates)
+  belongs to C3, and C3 will populate this column when it records an order
+  payment. The milestone is the greater of `delivered_at` and
+  `payment_received_at`. DEC-009 (invoice due dates, payment allocations,
+  partial-payment balances) stays open; the retention rule does not depend on
+  it.
+
+### The narrow order endpoint
+
+- **`GET /api/orders` is a read-only enabler, not the order module.** It
+  exists so the shipment create form can pick an order and the lines it may
+  ship. It has no create, update, reservation, total or status logic. C3
+  owns all of that and will widen this route.
+
+**Affected requirements:** REQ-008, SHP-002–SHP-011, GEN-030. **Affected
+tickets:** C4, and C3 for the reservation consumption and ORD-014 billing it
+consumes.
+
+---
+
+## DEC-022 — Shipment roles, status transitions and the address freeze
+
+**Status:** Approved · **Date:** 2026-12-02 · **Approver:** aacayanan (C4 planning session)
+
+**Decision:** DEC-002 gives a member "read + update" on shipments, with the
+example "acknowledge/receipt", and DEC-010 (valid status transitions) is still
+open. C4 needs a concrete rule, so this records one.
+
+- **A member may read their organization's shipments and acknowledge them**:
+  they may set `delivered` or `delayed` and append a note to the activity
+  history. They may not create shipments, record loss or damage, or write
+  the catalogue.
+- **An admin may do everything**, scoped to their own organization.
+- **The status transitions are:** `pending → packed → shipped → in_transit →
+  delivered`, with `delayed` reachable from `shipped` and `in_transit` and
+  returning to `in_transit`; `cancelled` is reachable from `pending` and
+  `packed`; `delivered` and `cancelled` are terminal. An invalid transition
+  is a 400 that names the allowed next statuses.
+- **A customer shipping address cannot change once the customer has a
+  shipment** (GEN-030). The refusal is a 409. The billing-address change and
+  every non-address edit — name, phone, notes, status — stay allowed: the
+  requirement is about the shipped destination, not about freezing the
+  customer record.
+- **Each lost or damaged box generates one trouble ticket** (SHP-009), linked
+  back to the record. C5 formalizes the ticket's fields and lifecycle and may
+  consolidate the tickets; the persistence path exists now so the problem is
+  not lost in the meantime.
+
+**Affected requirements:** REQ-003, REQ-008, SHP-001, SHP-009, GEN-030.
+**Affected tickets:** C4, and C5 for the ticket lifecycle.
+
+**Still open:** DEC-010 (the transition table above is C4's interpretation
+and may be revised once DEC-010 is decided).
+
+---
+
 ## Cross-references
 
 | Decision | Blocks | Resolves |
@@ -352,3 +474,5 @@ decision existed until now. The notebook's UT-028 (`search=Sm*` returns
 | DEC-018 | C2, C3, C5, C6 data models | ORD-002/003/004, INV-001–008 |
 | DEC-019 | C1+ schema changes, migration verification | No migration/rollback convention existed |
 | DEC-020 | C2 customer search | GEN-014 wildcard syntax (audit-brief DEC-005 collision) |
+| DEC-021 | C3 reservation consumption, C5 ticket model, C6 reports | SHP-002–SHP-011 model, DEC-007/009/011 interim |
+| DEC-022 | C5 ticket triggers | DEC-002 shipment row, DEC-010 interim |

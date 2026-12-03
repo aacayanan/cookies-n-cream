@@ -9,6 +9,8 @@ runner and no version table — the Postgres container applies the files itself.
 backend/db/init/01_schema.sql                             the baseline
 backend/db/init/02_20261202_c1_schema_expansion.sql        a forward migration
 backend/db/down/02_20261202_c1_schema_expansion.down.sql   its rollback
+backend/db/init/03_20261202_c4_shipments.sql               a forward migration
+backend/db/down/03_20261202_c4_shipments.down.sql          its rollback
 ```
 
 - **`01_schema.sql` is the baseline.** Later tickets do not edit it. It stays
@@ -67,21 +69,26 @@ docker compose exec backend python db/seed_dev.py
 
 ```bash
 bash backend/db/verify/verify_c1_schema.sh
+bash backend/db/verify/verify_c4_schema.sh
 ```
 
 The harness applies the baseline and the migration to a scratch database
 inside the `db` container, runs the acceptance assertions, applies the
 rollback, checks the baseline came back, then re-applies the migration and
-runs the assertions again. It never touches the development database.
+runs the assertions again. It never touches the development database. The C4
+harness applies the baseline and C1 first, then the C4 migration.
 
 The same checks are available to pytest, but only when a throwaway database
 is pointed at:
 
 ```bash
 docker compose exec -T db createdb -U ice_track ice_track_c1_test
+docker compose exec -T db createdb -U ice_track ice_track_c4_test
 cd backend
 TEST_DATABASE_URL=postgresql://ice_track:ice_track_dev@localhost:5432/ice_track_c1_test \
   python -m pytest tests/test_c1_schema.py -v
+TEST_DATABASE_URL=postgresql://ice_track:ice_track_dev@localhost:5432/ice_track_c4_test \
+  python -m pytest tests/test_c4_schema.py -v
 ```
 
 Without `TEST_DATABASE_URL` that module is skipped, so the rest of the suite
@@ -133,3 +140,47 @@ to the caller's organization. Admins see everything.
 `customer_addresses` carries no `org_id` either, but it is not global: it
 scopes through its parent `customers` row, like `order_items` and
 `shipment_events`.
+
+### Shipment retention (SHP-011)
+
+A shipment's status information is retained until 30 days past the **later**
+of full delivery and receipt of payment. The requirement sets a *minimum*
+retention period, not a duty to delete — so the row is simply kept, and a
+delete is refused only before the window has passed.
+
+`public.guard_shipment_retention()` is a `BEFORE DELETE` trigger on
+`shipments`. It raises with the custom SQLSTATE `ICE01` and the message
+`ICE_RETENTION_HOLD` when:
+
+- `delivered_at` or `payment_received_at` is null — the milestone has not
+  occurred yet, so the row is still held;
+- or `now()` is earlier than
+  `greatest(delivered_at, payment_received_at) + interval '30 days'`.
+
+The custom SQLSTATE lets the API answer with an honest `409` instead of a
+`500`.
+
+The guard applies to the `orders → shipments` cascade as well: deleting an
+order would otherwise erase the shipments with it, which would defeat the
+retention rule. So the same refusal answers an order teardown.
+
+`payment_received_at` is C4-owned for now. ORD-015 (payment dates) belongs
+to C3, and C3 will populate this column when it records an order payment.
+
+### The shipping catalogue (SHP-004/005/006)
+
+`regions` is **global** reference data — geography, like `product_flavors`.
+Every authenticated user can read it, and any organization's admin may write
+it.
+
+`shipping_methods`, `shipping_vendors` and `shipping_rates` are
+**org-scoped**: they are one organization's commercial arrangements, so each
+carries `org_id` and an admin only ever sees and edits their own.
+
+### Shipping cost comes from the rate
+
+A box's `shipping_cost` is the matching `shipping_rates.rate`, and
+`shipments.shipping_cost` is the sum of its boxes. A client-supplied cost is
+never written — the same rule C3 applies to order totals. The rate row is
+also the authorization record: a vendor may carry a method when their
+`shipping_type` agrees and a rate names that vendor, method and region.

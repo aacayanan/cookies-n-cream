@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -20,6 +20,7 @@ import {
   emptyCustomerForm,
   validateCustomerForm,
 } from "@/lib/customers-api";
+import { listRegions } from "@/lib/shipping-catalog-api";
 import { cn } from "@/lib/utils";
 
 // Must match the Input component's styling so <select>s blend into the form.
@@ -42,6 +43,15 @@ function CustomerNew() {
   const [errors, setErrors] = useState({});
   const [message, setMessage] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [regions, setRegions] = useState([]);
+
+  // The shipping region decides which shipping options apply to this
+  // customer's destination (SHP-004).
+  useEffect(() => {
+    listRegions()
+      .then(setRegions)
+      .catch(() => setRegions([]));
+  }, []);
 
   function update(field) {
     return (event) => {
@@ -214,6 +224,25 @@ function CustomerNew() {
                 />
               </Field>
             </div>
+            <Field
+              id="region_id"
+              label="Shipping region"
+              error={errors.region_id}
+            >
+              <select
+                id="region_id"
+                value={form.region_id}
+                onChange={update("region_id")}
+                className={fieldClasses}
+              >
+                <option value="">No region</option>
+                {regions.map((region) => (
+                  <option key={region.id} value={region.id}>
+                    {region.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
           </CardContent>
         </Card>
 
