@@ -2,6 +2,7 @@ import { useState } from "react";
 import { CircleHelp, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { getScreenHelp } from "@/lib/help-content";
+import { useHelpText } from "@/lib/help-api";
 
 // Screen-level help (GEN-021): a Help button that toggles a short panel
 // explaining the current screen. Hidden when printing.
@@ -10,6 +11,8 @@ import { getScreenHelp } from "@/lib/help-content";
 function ScreenHelp({ screen }) {
   const [open, setOpen] = useState(false);
   const help = getScreenHelp(screen);
+  // The org's edited text (GEN-019) wins over the built-in default.
+  const { text: body } = useHelpText(screen, help?.body);
   if (!help) return null;
 
   const panelId = `screen-help-${screen}`;
@@ -45,7 +48,7 @@ function ScreenHelp({ screen }) {
               <X className="size-4" aria-hidden="true" />
             </button>
           </div>
-          <p className="mt-2 text-muted-foreground">{help.body}</p>
+          <p className="mt-2 text-muted-foreground">{body}</p>
         </div>
       )}
     </div>

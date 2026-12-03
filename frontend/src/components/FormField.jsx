@@ -1,6 +1,7 @@
 import { Children, cloneElement, isValidElement, useState } from "react";
 import { Label } from "@/components/ui/label";
 import { getFieldHelp } from "@/lib/help-content";
+import { useHelpText } from "@/lib/help-api";
 
 // Shared form field with field-level help (GEN-022).
 //
@@ -16,6 +17,8 @@ import { getFieldHelp } from "@/lib/help-content";
 function FormField({ id, label, helpKey, required, error, children }) {
   const [focused, setFocused] = useState(false);
   const help = helpKey ? getFieldHelp(helpKey) : null;
+  // The org's edited text (GEN-019) wins over the built-in default.
+  const { text: helpText } = useHelpText(helpKey, help?.text);
   const isRequired = required ?? help?.required ?? false;
 
   const helpId = help ? `${id}-help` : undefined;
@@ -72,7 +75,7 @@ function FormField({ id, label, helpKey, required, error, children }) {
           }
         >
           {isRequired ? "Required. " : "Optional. "}
-          {help.text}
+          {helpText}
         </p>
       )}
     </div>
