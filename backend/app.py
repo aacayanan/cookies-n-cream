@@ -1009,5 +1009,138 @@ def reset_help(help_key):
         return {"error": "Unable to reset help content"}, 502
 
 
+# --- Field value lists (C6, GEN-012) -------------------------------------------
+# Default lists ship with the frontend; value_list_items stores only the lists
+# an organization's admins have replaced. Everyone in the org reads them; only
+# admins replace or reset them (server-side). Keys use the help-key format.
+
+VALUE_LIST_MAX_ITEMS = 200
+VALUE_LIST_VALUE_MAX_LENGTH = 100
+
+
+def _validate_value_list(payload):
+    """Return (values, error) for a PUT body of {"values": [str, ...]}."""
+    raw = payload.get("values") if isinstance(payload, dict) else None
+    if not isinstance(raw, list):
+        return None, "values must be a list of strings"
+
+    values, seen = [], set()
+    for item in raw:
+        if not isinstance(item, str):
+            return None, "values must be a list of strings"
+        value = item.strip()
+        if not value:
+            continue
+        if len(value) > VALUE_LIST_VALUE_MAX_LENGTH:
+            return None, (
+                f"Each value must be {VALUE_LIST_VALUE_MAX_LENGTH} characters or fewer"
+            )
+        folded = value.casefold()
+        if folded in seen:
+            continue  # drop duplicates, keeping the first spelling
+        seen.add(folded)
+        values.append(value)
+
+    if not values:
+        return None, "A value list needs at least one value"
+    if len(values) > VALUE_LIST_MAX_ITEMS:
+        return None, f"A value list can hold at most {VALUE_LIST_MAX_ITEMS} values"
+    return values, None
+
+
+@app.get("/api/value-lists/<list_key>")
+@login_required
+def get_value_list(list_key):
+    """The org's values for one list; customized is false when none are saved."""
+    if not _valid_help_key(list_key):
+        return {"error": "Invalid value list key"}, 400
+
+    try:
+        rows = db.query(
+            """
+            select value
+            from value_list_items
+            where org_id = %s and list_key = %s
+            order by sort_order
+            """,
+            (g.user["org_id"], list_key),
+        )
+        return {
+            "data": {
+                "key": list_key,
+                "values": [row["value"] for row in rows],
+                "customized": bool(rows),
+            }
+        }, 200
+
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to load value list")
+        return {"error": "Unable to load value list"}, 500
+
+
+@app.put("/api/value-lists/<list_key>")
+@login_required
+@require_role("admin")
+def replace_value_list(list_key):
+    """Replace one value list for the caller's org (admins only)."""
+    if not _valid_help_key(list_key):
+        return {"error": "Invalid value list key"}, 400
+
+    values, error = _validate_value_list(request.get_json(silent=True) or {})
+    if error:
+        return {"error": error}, 400
+
+    try:
+        with db.transaction() as cur:
+            cur.execute(
+                "delete from value_list_items where org_id = %s and list_key = %s",
+                (g.user["org_id"], list_key),
+            )
+            for position, value in enumerate(values):
+                cur.execute(
+                    """
+                    insert into value_list_items
+                        (org_id, list_key, value, sort_order, updated_by)
+                    values (%s, %s, %s, %s, %s)
+                    """,
+                    (g.user["org_id"], list_key, value, position, g.user["id"]),
+                )
+
+        return {
+            "message": "Value list updated",
+            "data": {"key": list_key, "values": values, "customized": True},
+        }, 200
+
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to update value list")
+        return {"error": "Unable to update value list"}, 502
+
+
+@app.delete("/api/value-lists/<list_key>")
+@login_required
+@require_role("admin")
+def reset_value_list(list_key):
+    """Remove the org's list so the built-in default applies (admins only)."""
+    if not _valid_help_key(list_key):
+        return {"error": "Invalid value list key"}, 400
+
+    try:
+        db.query(
+            "delete from value_list_items where org_id = %s and list_key = %s",
+            (g.user["org_id"], list_key),
+        )
+        return "", 204
+
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to reset value list")
+        return {"error": "Unable to reset value list"}, 502
+
+
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000, debug=True)

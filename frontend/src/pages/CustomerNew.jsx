@@ -13,6 +13,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { StatusPill } from "@/components/StatusPill";
 import FormField from "@/components/FormField";
+import ValueListInput from "@/components/ValueListInput";
 import ScreenHelp from "@/components/ScreenHelp";
 import { isAdmin } from "@/lib/auth";
 import {
@@ -201,8 +202,9 @@ function CustomerNew() {
                 />
               </FormField>
               <FormField id="state" helpKey="customer.state" label="State">
-                <Input
+                <ValueListInput
                   id="state"
+                  listKey="customer.state"
                   value={form.state}
                   onChange={update("state")}
                   placeholder="WA"
@@ -295,8 +297,9 @@ function CustomerNew() {
                     helpKey="customer.billing_state"
                     label="State"
                   >
-                    <Input
+                    <ValueListInput
                       id="billing_state"
+                      listKey="customer.state"
                       value={form.billing_state}
                       onChange={update("billing_state")}
                       placeholder="WA"

@@ -55,7 +55,7 @@ export const FIELD_HELP = {
   "customer.city": { required: false, text: "Shipping city." },
   "customer.state": {
     required: false,
-    text: "Two-letter state abbreviation, e.g. WA.",
+    text: "Two-letter state abbreviation, e.g. WA. Press Alt+↓ (or F4) to pick from the list.",
   },
   "customer.postal_code": {
     required: false,
@@ -72,7 +72,7 @@ export const FIELD_HELP = {
   "customer.billing_city": { required: false, text: "Billing city." },
   "customer.billing_state": {
     required: false,
-    text: "Two-letter state abbreviation for billing.",
+    text: "Two-letter state abbreviation for billing. Press Alt+↓ (or F4) to pick from the list.",
   },
   "customer.billing_postal": {
     required: false,

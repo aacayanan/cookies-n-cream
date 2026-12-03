@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { StatusPill } from "@/components/StatusPill";
 import FormField from "@/components/FormField";
+import ValueListInput from "@/components/ValueListInput";
 import PrintButton from "@/components/PrintButton";
 import ScreenHelp from "@/components/ScreenHelp";
 import { isAdmin } from "@/lib/auth";
@@ -383,8 +384,9 @@ function CustomerDetail() {
                   helpKey="customer.state"
                   label="State"
                 >
-                  <Input
+                  <ValueListInput
                     id="edit-state"
+                    listKey="customer.state"
                     value={form.state}
                     onChange={update("state")}
                   />
@@ -463,8 +465,9 @@ function CustomerDetail() {
                       helpKey="customer.billing_state"
                       label="State"
                     >
-                      <Input
+                      <ValueListInput
                         id="edit-billing-state"
+                        listKey="customer.state"
                         value={form.billing_state}
                         onChange={update("billing_state")}
                       />
