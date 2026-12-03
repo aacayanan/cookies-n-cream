@@ -184,7 +184,7 @@ Select one method discussed in class:
 | Measure       |                           Planned |                     Actual to date | Variance | Notes                                                                                        |
 | ------------- | --------------------------------: | ---------------------------------: | -------: | -------------------------------------------------------------------------------------------- |
 | Software size |            Approximately 8900 LOC |                   Not measured yet |      N/A | Initial estimate from the software size section                                              |
-| Labor hours   | To be tracked by each team member |                          57 hours |      N/A | Tracked in §11 Team Timesheets; as of 12/02/26 (includes C3 order entry, ~4 h)                           |
+| Labor hours   | To be tracked by each team member |                          76 hours |      N/A | Tracked in §11 Team Timesheets; as of 12/03/26 (includes C3 order entry, dashboard work, and inventory flavor cards) |
 | Schedule      |     Six week development schedule | Planning and setup are in progress |      TBD | Frontend and backend setup, requirements, testing, design, database tasks have been assigned |
 
 ---
@@ -196,15 +196,15 @@ Select one method discussed in class:
 
 | WBS ID / Task                               | Team member or role      | Estimated hours | Actual hours | Remaining hours | Notes                                                                           |
 | ------------------------------------------- | ------------------------ | --------------: | -----------: | --------------: | ------------------------------------------------------------------------------- |
-| 1.1 Scope, requirements, and user flow      | Aaron / Alex             |              20 |            1 |              19 | Includes project scope and requirements organization                            |
+| 1.1 Scope, requirements, and user flow      | Aaron / Alex             |              20 |            2 |              18 | Includes project scope and requirements organization; D1 decisions (11/28/26)   |
 | 1.2 Screen and dashboard design             | Matthew / Nico            |              20 |            7 |              13 | Includes dashboard, navigation, and main-screen designs                         |
 | 1.3 Technical and repository setup          | Tony / Nico / Marcos / Aaron |          40 |           11 |              29 | Includes React, Flask, Supabase, GitHub Workspace, and configuration management |
-| 1.4 Login, roles, navigation, and dashboard | Aaron / Tony             |              45 |           15 |              30 | Initial frontend and backend integration; B1 RBAC + invitation flow (12/01/26)  |
-| 1.5 Customer, order, and inventory features | Tony / Nico / Aaron      |              50 |           11 |              39 | Includes customer records, order entry, and inventory checking; C1 schema foundations and C2 customers module, plus C3 order entry (~4 h, 12/02/26) |
-| 1.6 Shipment tracking and trouble tickets   | Alex / Tony              |              40 |             9 |              39 | Includes activity logs and issue tracking; C4 shipments module (12/02/26)       |
+| 1.4 Login, roles, navigation, and dashboard | Aaron / Tony             |              45 |           18 |              27 | Initial frontend and backend integration; B1 RBAC + invitation flow (12/01/26); A1 endpoint auth (11/28/26); real-data dashboard and redesign (12/03/26) |
+| 1.5 Customer, order, and inventory features | Tony / Nico / Aaron      |              50 |           12 |              38 | Includes customer records, order entry, and inventory checking; C1 schema foundations and C2 customers module, plus C3 order entry (~4 h, 12/02/26); inventory flavor cards (12/03/26) |
+| 1.6 Shipment tracking and trouble tickets   | Alex / Tony              |              40 |           10 |              30 | Includes activity logs and issue tracking; C4 shipments module (12/02/26); TKT-009 ticket-page print (12/03/26) |
 | 1.7 Test planning and execution             | Patricia / Aaron         |              35 |            8 |              27 | Includes test cases, requirements coverage, and defect testing                  |
 | 1.8 Documentation and final demonstration   | Aaron / All members      |              30 |            0 |              30 | Includes project documentation and presentation preparation                     |
-| **Total**                                   |                          |         **280** |       **62** |         **228** | Actuals rolled up from §11 Team Timesheets as of 12/02/26                        |
+| **Total**                                   |                          |         **280** |       **68** |         **212** | Actuals rolled up from §11 Team Timesheets as of 12/03/26                        |
 
 ---
 
@@ -1272,6 +1272,8 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 | 10/29 | Aaron | 1.7 | Added and ran pytest coverage for the signup and login endpoints (32 tests passing) | 1 | `backend/tests/` — signup/login test cases |
 | 10/29 | Nico | 1.2 | Designed the UML Component Architecture diagram illustrating the application's major components, interfaces, and relationships | 1 | UML Component Architecture diagram |
 | 10/29 | Patricia | 1.7 | Corrected her entry in the project timesheet and continued test-plan work against the §8.b coverage rows — hours reported in the team timesheet | 2 | GitHub commit `59b7e41` — `Project_Notebook.md` §11, §8.b |
+| 11/28 | Aaron | 1.4 | Implemented ticket A1 — enforced server-side authentication on the data endpoints (`login_required` Bearer-token checks), fixed the `/api/inventory` table-name mismatch, and restricted CORS to a configurable origin allowlist | 1 | GitHub PR #22 — `backend/app.py`, `backend/tests/test_inventory.py` |
+| 11/28 | Aaron | 1.1 | Implemented ticket D1 — recorded the project decisions: the org-based permission matrix (DEC-002), the invitation flow (DEC-003), and the five-minute idle timeout (DEC-004) | 1 | GitHub PR #23 — `meeting-notes/DECISIONS.md` |
 | 12/01 | Aaron | 1.3 / 1.4 | Migrated the backend off Supabase onto locally-hosted Postgres (self-managed bcrypt auth, session tokens, psycopg data layer, Docker Compose db service, schema port, test-suite rewrite, PRs #24/#25) and implemented the A2 session lifecycle (idle timeout, server-side logout, cross-tab sync, countdown badge); updated README, CLAUDE.md, DECISIONS.md, and this notebook | 3 | GitHub commits `1d7dde1`, `fc4d421`, `4abe807`, `3199cc2` — PRs #24, #25 |
 | 12/01 | Aaron | 1.4 | Implemented ticket B1 — role-based access control: org-based DEC-002 revision (organizations/invitations tables, org_id tenancy), per-request profile checks in `login_required` with deny-by-default 403s, `require_role` decorator, invitation flow replacing signup (410, hashed single-use tokens, accept endpoint, dev seed), frontend role-aware UI (`/accept-invite`, admin Invitations page, hidden nav), and the RBAC/invitation pytest coverage (71 passing); verified end-to-end in Docker; updated CLAUDE.md, DECISIONS.md, README, and this notebook | 3 | GitHub — PR (B1: feature/b1-rbac-orgs) |
 | 12/02 | Aaron | 1.5 | Implemented ticket C1 — schema expansion: customer status and separate shipping/billing addresses, admin-maintained flavor and container-size reference lists, available-vs-committed stock, the append-only inventory movement ledger with dispositions, and the planned-receipts schedule; established the forward-migration/rollback convention, built the DB-backed migration verification harness, and recorded the model in DEC-018/019 and §7.b | 2 | GitHub PR #31 — `backend/db/init/02_20261202_c1_schema_expansion.sql`, `backend/db/down/`, `backend/db/verify/` |
@@ -1279,21 +1281,25 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 | 12/02 | Aaron | 1.5 / 1.6 | Implemented ticket C4 — Shipment tracking (estimated 4–6 h): the schema migration (regions, the org-scoped shipping catalogue, boxes, loss/damage, reshipment, the destination snapshot and the retention trigger) with its rollback and DB-backed verification harness; the org-scoped shipment API with its SHP-007 filters, boxes, activity history, the lost/damage record and its trouble ticket, the shipping options, the three shipment-status reports and the GEN-030 address freeze; the wired shipment pages, the shipment reports and the admin shipping settings; 218 pytest cases pass offline; recorded DEC-021/DEC-022 and updated this notebook; opened issue #34 for the two criteria C3 must complete | 5 | GitHub PR #33 — `backend/db/init/03_20261202_c4_shipments.sql`, `backend/app.py`, `backend/shipment_logic.py`, `frontend/src/pages/Shipment*.jsx` |
 | 12/02 | Aaron | 1.5 | Implemented ticket C3 — Order entry (estimated 3–5 h): the `04` schema migration (order dates, shipping type, server totals, payment columns, `inventory_reservations`, `order_payments`) with its rollback and verification harness; the order API (create with server-side totals and atomic reservation, list/detail, modify, cancel, payments, availability, shortage ticket) with the ORD-012 status limits, GEN-028 customer gate, ORD-014 post-shipment billing and ORD-015 payment sync; the C4 handoff (shipments consume reservations, `GET /api/orders` widened while keeping the shipment form's shape); the wired Orders list/new/detail pages; 291 pytest cases pass offline plus the real-Postgres concurrency test; recorded DEC-023 and updated this notebook | 4 | GitHub PR #36 — `backend/db/init/04_20261202_c3_orders.sql`, `backend/app.py`, `backend/order_logic.py`, `frontend/src/pages/Order*.jsx` |
 | 12/02 | Nico | 1.8 / 1.6 | Completed Ticket #30 — database schema documentation and ER diagrams. Completed Ticket #19 (C5) — trouble ticket management, database migrations, ticket lifecycle, search and filtering, recommended actions, cross-module integration, and manual acceptance testing. | 6 | [Issue #30](https://github.com/aacayanan/cookies-n-cream/issues/30), [Issue #19](https://github.com/aacayanan/cookies-n-cream/issues/19) |
+| 12/03 | Aaron | 1.6 | Made the trouble tickets query page printable (TKT-009): print-friendly layout and button, with the screen help updated to match | 1 | GitHub PR #41 — `frontend/src/pages/TroubleTickets.jsx` |
+| 12/03 | Aaron | 1.4 | Wired the dashboard to real org-scoped data: the `GET /api/dashboard` aggregation (counts, recent orders and shipments, low stock, open tickets) with its pure logic module, replacing the mock data module | 1 | GitHub PR #42 — `backend/dashboard_logic.py`, `frontend/src/pages/Dashboard.jsx` |
+| 12/03 | Aaron | 1.5 | Added flavor cards with size selection to the inventory page: the flavor catalogue API, the `image_key` migration and bundled flavor images, and the card layout | 1 | GitHub PR #44 — `backend/db/init/10_20261203_inventory_flavor_images.sql`, `frontend/src/pages/Inventory.jsx` |
+| 12/03 | Aaron | 1.4 | Redesigned the dashboard: KPI stat cards, a 7/30/90-day order/revenue trend chart (SVG, range and metric toggles, tooltip, data table), and a recent-orders table carrying quantity, payment status, and ship-by metadata | 1 | GitHub PR #46 — `frontend/src/components/TrendChart.jsx`, `frontend/src/pages/Dashboard.jsx`, `backend/dashboard_logic.py` |
 | 12/03 | Nico | 1.7 / 1.8 | Updated Ticket #30 database documentation and current ER diagram to reflect all nine SQL migrations, including 32 tables and 81 foreign-key relationships. Updated the Project Notebook with manual integration test cases IT-021–IT-029 in Section 8.e (Integration Test Plan) and Section 8.g (Integration Test / Retest Results). Updated REQ-009 to Implemented in Section 6.b (Requirements Analysis). | 2 | `docs/database/schema-overview.md`, `docs/database/erDiagramCurrent.png`, `meeting-notes/Project_Notebook.md` |
 | 12/03 | Matthew | 1.2 | Completed ticket #27 draft customer maintenance wireframes and interaction states. .md document containing schemas for customer list and name search, create and edit customer, including shipping and billing addresses and customer status, required-field validation and save/cancel behavior, loading, empty, search-no-results, validation-error, and server-error states, keyboard/focus order and any accessibility concerns noticed, as well as documentation about assumptions and questions held for implementation. | 5 | `docs/design/customer-maintenance.md`
-| **Total** | | | | **70** | |
+| **Total** | | | | **76** | |
 
 ## Hours by Team Member
 
 | Team member | Current period | Cumulative hours |
 |---|---:|---:|
-| Aaron Cayanan | 29 | 33 |
+| Aaron Cayanan | 35 | 39 |
 | Marcos Munez | 7 | 8 |
 | Patricia Alfonso | 4 | 7 |
 | Matthew Guiao | 0 | 1 |
 | Alex Ivaniuk | 3 | 4 |
 | Nicolas Reyasbautista | 9 | 12 |
-| **Total** | **52** | **65** |
+| **Total** | **58** | **71** |
 
 
 ---
