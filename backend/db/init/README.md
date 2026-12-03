@@ -13,6 +13,8 @@ backend/db/init/03_20261202_c4_shipments.sql               a forward migration
 backend/db/down/03_20261202_c4_shipments.down.sql          its rollback
 backend/db/init/04_20261202_c3_orders.sql                  a forward migration
 backend/db/down/04_20261202_c3_orders.down.sql             its rollback
+backend/db/init/05_20261202_c5_trouble_tickets.sql         a forward migration
+backend/db/down/05_20261202_c5_trouble_tickets.down.sql    its rollback
 ```
 
 - **`01_schema.sql` is the baseline.** Later tickets do not edit it. It stays
@@ -188,3 +190,14 @@ A box's `shipping_cost` is the matching `shipping_rates.rate`, and
 never written — the same rule C3 applies to order totals. The rate row is
 also the authorization record: a vendor may carry a method when their
 `shipping_type` agrees and a rate names that vendor, method and region.
+
+## C5 trouble ticket migration
+
+Migration 05 extends the existing ticket table and backfills report dates and known
+sources. Earlier order shortage reports carry neither a customer link nor attempted
+lines in the old schema. Earlier inventory movements remain in the ledger. The
+ticket trigger covers defect and spoilage removals recorded after the migration.
+
+Rollback 05 keeps the ticket rows and baseline fields, including status and
+any shipment incident links. It drops C5-specific metadata and the problem
+guide, so export those records before rolling back if they need to be retained.

@@ -397,9 +397,11 @@ function ShipmentDetail() {
                       </p>
                       <p className="mt-1 text-xs text-muted-foreground">
                         {record.shipping_vendor_name} · ${record.cost.toFixed(2)}
-                        {record.ticket_number
-                          ? ` · Ticket #${record.ticket_number}`
-                          : ""}
+                        {record.ticket_id && (
+                          <Link className="ml-2 font-medium underline" to={`/trouble-tickets?ticket=${record.ticket_id}`}>
+                            Ticket #{record.ticket_number}
+                          </Link>
+                        )}
                       </p>
                     </li>
                   ))}
