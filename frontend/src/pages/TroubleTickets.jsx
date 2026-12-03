@@ -1,6 +1,8 @@
 import { cloneElement, useEffect, useId, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
+import PrintButton from "@/components/PrintButton";
+import ScreenHelp from "@/components/ScreenHelp";
 import { currentUser } from "@/lib/auth";
 import { listCustomers } from "@/lib/customers-api";
 import { ticketRequest } from "@/lib/tickets-api";
@@ -26,6 +28,27 @@ const emptyFilters = {
   resolved_from: "",
   resolved_to: "",
 };
+const filterLabels = {
+  customer: "Customer",
+  problem_type: "Problem type",
+  status: "Status",
+  reported_from: "Reported from",
+  reported_to: "Reported to",
+  resolved_from: "Resolved from",
+  resolved_to: "Resolved to",
+};
+
+// One-line description of the applied filters for the printed report header.
+function filterSummary(filters) {
+  const parts = Object.entries(filters)
+    .filter(([, value]) => value)
+    .map(([key, value]) => {
+      const label = filterLabels[key] ?? key;
+      const shown = key === "status" ? statuses[value] ?? value : value;
+      return `${label}: ${shown}`;
+    });
+  return parts.length ? parts.join(" · ") : "All tickets";
+}
 
 function Field({ label, children }) {
   const id = useId();
@@ -51,7 +74,7 @@ function Filters({ onApply }) {
   }
 
   return (
-    <form className={panel} onSubmit={apply}>
+    <form className={panel} onSubmit={apply} data-print-hide>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Field label="Customer name"><input className={control} name="customer" /></Field>
         <Field label="Problem type"><input className={control} name="problem_type" /></Field>
@@ -109,7 +132,7 @@ function TicketEditor({ ticket, customers, problems, user, initialProblem = "", 
   }
 
   return (
-    <form className={panel} onSubmit={save}>
+    <form className={panel} onSubmit={save} data-print-hide>
       <h2 className="mb-4 text-lg font-semibold">{ticket ? "Edit ticket" : "New ticket"}</h2>
       <div className="grid gap-3 sm:grid-cols-2">
         {editReport && (
@@ -204,10 +227,10 @@ function TicketDetail({ ticket, user, problems, onEdit, onDelete }) {
     ["Source", modules[ticket.source_module]],
   ];
   return (
-    <section className={panel} aria-labelledby="ticket-detail">
+    <section className={panel} aria-labelledby="ticket-detail" data-print-card>
       <div className="flex flex-wrap justify-between gap-3">
         <h2 id="ticket-detail" className="text-lg font-semibold">#{ticket.ticket_number} {ticket.title}</h2>
-        <div className="flex gap-2">
+        <div className="flex gap-2" data-print-hide>
           {canEdit && <Button type="button" onClick={onEdit}>Edit ticket</Button>}
           {user?.role === "admin" && <Button type="button" variant="destructive" onClick={onDelete}>Delete</Button>}
         </div>
@@ -299,7 +322,7 @@ function ProblemGuide({ problems, admin, onChanged, onUse }) {
   }
 
   return (
-    <section className={panel} aria-labelledby="problem-guide">
+    <section className={panel} aria-labelledby="problem-guide" data-print-hide>
       <h2 className="mb-4 text-lg font-semibold" id="problem-guide">Typical problems and recommended actions</h2>
       {admin && <GuideEntry label="New typical problem" disabled={busy} onSave={(name) => change(problemPath, "POST", { name })} />}
       {problems.length === 0 && <p className="mt-3 text-sm text-muted-foreground">No typical problems yet.</p>}
@@ -414,9 +437,18 @@ export default function TroubleTickets() {
 
   return (
     <div className="grid gap-5">
+      <header data-print-only className="border-b border-black pb-3">
+        <p className="text-sm font-semibold">ICE TRACK</p>
+        <p className="text-xs">
+          Trouble tickets · {filterSummary(filters)} · printed{" "}
+          {new Date().toLocaleDateString()}
+        </p>
+      </header>
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold tracking-tight">Trouble tickets</h1>
-        <div className="flex gap-2">
+        <div className="flex items-center gap-2" data-print-hide>
+          <ScreenHelp screen="trouble-tickets" />
+          <PrintButton />
           {/* TKT-013 (C6): export exactly the tickets the filters below select. */}
           <Button
             type="button" variant="outline"
@@ -428,7 +460,7 @@ export default function TroubleTickets() {
           <Button type="button" onClick={() => startTicket()}>New ticket</Button>
         </div>
       </header>
-      {message && <p className="text-sm text-muted-foreground" role="status">{message}</p>}
+      {message && <p className="text-sm text-muted-foreground" role="status" data-print-hide>{message}</p>}
       {[lookupError, detailError, listError].filter(Boolean).map((error, index) => (
         <p key={index} className="text-sm text-destructive" role="alert">{error}</p>
       ))}
@@ -448,7 +480,7 @@ export default function TroubleTickets() {
         <TicketDetail ticket={ticket} user={user} problems={problems} onEdit={() => setEditor({ ticket })} onDelete={remove} />
       )}
       <Filters onApply={setFilters} />
-      <section className="overflow-x-auto rounded-xl border border-border bg-card" aria-label="Ticket results">
+      <section className="overflow-x-auto print:overflow-visible rounded-xl border border-border bg-card" aria-label="Ticket results" data-print-card>
         {rows === null && !listError && <p className="p-4 text-sm">Loading tickets…</p>}
         {rows?.length === 0 && <p className="p-4 text-sm text-muted-foreground">No tickets match these filters.</p>}
         {rows?.length > 0 && (

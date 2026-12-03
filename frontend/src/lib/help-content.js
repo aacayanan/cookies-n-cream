@@ -37,6 +37,10 @@ export const SCREEN_HELP = {
     title: "Trouble ticket reports",
     body: "Open right now: tickets open or being worked, by priority and problem type. Problems by period: tickets reported per week, month or year, how many are closed, and the average days from reported to resolved. Average open per day: tickets open and being worked at the end of each day (UTC), from the status history, which is recorded from the day it was installed. Export all (CSV) downloads every ticket as a spreadsheet; to export only some, filter on the Trouble tickets page and use Export CSV there.",
   },
+  "trouble-tickets": {
+    title: "Trouble tickets",
+    body: "All of your organization's trouble tickets, with filters for customer, problem type, status and reported or resolved dates. Open a ticket to view or edit it. Use Print / Preview to print the filtered list, or Export CSV to download it as a spreadsheet.",
+  },
   "shipment-reports": {
     title: "Shipment reports",
     body: "Orders ready to ship, shipments sent but not yet delivered, and lost or damaged shipments for a period. Use Print / Preview to print them.",
