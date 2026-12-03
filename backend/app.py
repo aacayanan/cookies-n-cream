@@ -2,7 +2,8 @@ import os
 import re
 import secrets
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from functools import wraps
 
 import psycopg
@@ -3005,6 +3006,8 @@ def create_order():
         return {"error": error}, 400
 
     try:
+        # GEN-011: the org's order limits (admins can change them).
+        limits = org_order_limits(g.user["org_id"])
         with db.transaction() as cur:
             cur.execute(
                 """
@@ -3056,7 +3059,7 @@ def create_order():
             subtotal = order_logic.compute_order_totals(priced)
             total = subtotal  # no shipping has been incurred at entry
             allowed, limit = order_logic.check_order_limit(
-                customer["status"], total
+                customer["status"], total, limits
             )
             if not allowed:
                 raise _OrderRuleError(
@@ -3146,6 +3149,8 @@ def update_order(order_id):
         return {"error": error}, 400
 
     try:
+        # GEN-011: the org's order limits (admins can change them).
+        limits = org_order_limits(g.user["org_id"])
         with db.transaction() as cur:
             cur.execute(
                 f"""
@@ -3227,7 +3232,7 @@ def update_order(order_id):
                 priced = _price_lines(payload["lines"], inventory_by_id)
                 subtotal = order_logic.compute_order_totals(priced)
                 allowed, limit = order_logic.check_order_limit(
-                    order.get("customer_status", "ok"), subtotal
+                    order.get("customer_status", "ok"), subtotal, limits
                 )
                 if not allowed:
                     raise _OrderRuleError(
@@ -3676,6 +3681,665 @@ def request_shortage_ticket():
     except Exception:
         app.logger.exception("Unable to create the shortage ticket")
         return {"error": "Unable to create the shortage ticket"}, 502
+
+
+# --- Contextual help (C6, GEN-019/020/021/022) --------------------------------
+# Default help text ships with the frontend; help_content stores only the
+# overrides an organization's admins have written. Everyone in the org reads
+# them; only admins write (enforced here, server-side — GEN-020).
+
+HELP_KEY_RE = re.compile(r"^[a-z0-9_-]+(\.[a-z0-9_-]+)*$")
+HELP_KEY_MAX_LENGTH = 100
+HELP_BODY_MAX_LENGTH = 2000
+
+
+def _valid_help_key(key):
+    return (
+        isinstance(key, str)
+        and len(key) <= HELP_KEY_MAX_LENGTH
+        and HELP_KEY_RE.match(key) is not None
+    )
+
+
+@app.get("/api/help")
+@login_required
+def list_help():
+    """All help overrides for the caller's organization, keyed by help_key."""
+    try:
+        rows = db.query(
+            """
+            select help_key, body, updated_at
+            from help_content
+            where org_id = %s
+            order by help_key
+            """,
+            (g.user["org_id"],),
+        )
+        data = {
+            row["help_key"]: {
+                "body": row["body"],
+                "updated_at": _iso(row["updated_at"]),
+            }
+            for row in rows
+        }
+        return {"data": data}, 200
+
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to load help content")
+        return {"error": "Unable to load help content"}, 500
+
+
+@app.put("/api/help/<help_key>")
+@login_required
+@require_role("admin")
+def update_help(help_key):
+    """Create or replace one help override (admins only)."""
+    if not _valid_help_key(help_key):
+        return {"error": "Invalid help key"}, 400
+
+    payload = request.get_json(silent=True) or {}
+    body = _text(payload.get("body")) if isinstance(payload, dict) else ""
+    if not body:
+        return {"error": "Help text is required"}, 400
+    if len(body) > HELP_BODY_MAX_LENGTH:
+        return {
+            "error": f"Help text must be {HELP_BODY_MAX_LENGTH} characters or fewer"
+        }, 400
+
+    try:
+        rows = db.query(
+            """
+            insert into help_content (org_id, help_key, body, updated_by)
+            values (%s, %s, %s, %s)
+            on conflict (org_id, help_key) do update
+               set body = excluded.body,
+                   updated_by = excluded.updated_by
+            returning help_key, body, updated_at
+            """,
+            (g.user["org_id"], help_key, body, g.user["id"]),
+        )
+        row = rows[0]
+        return {
+            "message": "Help updated",
+            "data": {
+                "key": row["help_key"],
+                "body": row["body"],
+                "updated_at": _iso(row["updated_at"]),
+            },
+        }, 200
+
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to update help content")
+        return {"error": "Unable to update help content"}, 502
+
+
+@app.delete("/api/help/<help_key>")
+@login_required
+@require_role("admin")
+def reset_help(help_key):
+    """Remove an override so the built-in default shows again (admins only)."""
+    if not _valid_help_key(help_key):
+        return {"error": "Invalid help key"}, 400
+
+    try:
+        db.query(
+            "delete from help_content where org_id = %s and help_key = %s",
+            (g.user["org_id"], help_key),
+        )
+        # Idempotent: resetting a key that has no override is not an error.
+        return "", 204
+
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to reset help content")
+        return {"error": "Unable to reset help content"}, 502
+
+
+# --- Field value lists (C6, GEN-012) -------------------------------------------
+# Default lists ship with the frontend; value_list_items stores only the lists
+# an organization's admins have replaced. Everyone in the org reads them; only
+# admins replace or reset them (server-side). Keys use the help-key format.
+
+VALUE_LIST_MAX_ITEMS = 200
+VALUE_LIST_VALUE_MAX_LENGTH = 100
+
+
+def _validate_value_list(payload):
+    """Return (values, error) for a PUT body of {"values": [str, ...]}."""
+    raw = payload.get("values") if isinstance(payload, dict) else None
+    if not isinstance(raw, list):
+        return None, "values must be a list of strings"
+
+    values, seen = [], set()
+    for item in raw:
+        if not isinstance(item, str):
+            return None, "values must be a list of strings"
+        value = item.strip()
+        if not value:
+            continue
+        if len(value) > VALUE_LIST_VALUE_MAX_LENGTH:
+            return None, (
+                f"Each value must be {VALUE_LIST_VALUE_MAX_LENGTH} characters or fewer"
+            )
+        folded = value.casefold()
+        if folded in seen:
+            continue  # drop duplicates, keeping the first spelling
+        seen.add(folded)
+        values.append(value)
+
+    if not values:
+        return None, "A value list needs at least one value"
+    if len(values) > VALUE_LIST_MAX_ITEMS:
+        return None, f"A value list can hold at most {VALUE_LIST_MAX_ITEMS} values"
+    return values, None
+
+
+@app.get("/api/value-lists/<list_key>")
+@login_required
+def get_value_list(list_key):
+    """The org's values for one list; customized is false when none are saved."""
+    if not _valid_help_key(list_key):
+        return {"error": "Invalid value list key"}, 400
+
+    try:
+        rows = db.query(
+            """
+            select value
+            from value_list_items
+            where org_id = %s and list_key = %s
+            order by sort_order
+            """,
+            (g.user["org_id"], list_key),
+        )
+        return {
+            "data": {
+                "key": list_key,
+                "values": [row["value"] for row in rows],
+                "customized": bool(rows),
+            }
+        }, 200
+
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to load value list")
+        return {"error": "Unable to load value list"}, 500
+
+
+@app.put("/api/value-lists/<list_key>")
+@login_required
+@require_role("admin")
+def replace_value_list(list_key):
+    """Replace one value list for the caller's org (admins only)."""
+    if not _valid_help_key(list_key):
+        return {"error": "Invalid value list key"}, 400
+
+    values, error = _validate_value_list(request.get_json(silent=True) or {})
+    if error:
+        return {"error": error}, 400
+
+    try:
+        with db.transaction() as cur:
+            cur.execute(
+                "delete from value_list_items where org_id = %s and list_key = %s",
+                (g.user["org_id"], list_key),
+            )
+            for position, value in enumerate(values):
+                cur.execute(
+                    """
+                    insert into value_list_items
+                        (org_id, list_key, value, sort_order, updated_by)
+                    values (%s, %s, %s, %s, %s)
+                    """,
+                    (g.user["org_id"], list_key, value, position, g.user["id"]),
+                )
+
+        return {
+            "message": "Value list updated",
+            "data": {"key": list_key, "values": values, "customized": True},
+        }, 200
+
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to update value list")
+        return {"error": "Unable to update value list"}, 502
+
+
+@app.delete("/api/value-lists/<list_key>")
+@login_required
+@require_role("admin")
+def reset_value_list(list_key):
+    """Remove the org's list so the built-in default applies (admins only)."""
+    if not _valid_help_key(list_key):
+        return {"error": "Invalid value list key"}, 400
+
+    try:
+        db.query(
+            "delete from value_list_items where org_id = %s and list_key = %s",
+            (g.user["org_id"], list_key),
+        )
+        return "", 204
+
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to reset value list")
+        return {"error": "Unable to reset value list"}, 502
+
+
+# --- Validation settings (C6, GEN-011) ----------------------------------------
+# Business-rule parameters an organization's admins can change without a code
+# change. The defaults live here; validation_settings stores only the values
+# an org changed. Everyone reads; only admins write (enforced here).
+
+VALIDATION_SETTINGS = {
+    "order_limit.ok": {
+        "label": "Order limit: OK customers",
+        "description": "Largest order total, in dollars, for a customer with OK status (ORD-012).",
+        "default": Decimal("3000.00"),
+        "min": Decimal("0"),
+        "max": Decimal("1000000"),
+        "integer": False,
+        "unit": "dollars",
+    },
+    "order_limit.shaky": {
+        "label": "Order limit: Shaky customers",
+        "description": "Largest order total, in dollars, for a customer with Shaky status (ORD-012).",
+        "default": Decimal("500.00"),
+        "min": Decimal("0"),
+        "max": Decimal("1000000"),
+        "integer": False,
+        "unit": "dollars",
+    },
+    "invoice.terms_days": {
+        "label": "Invoice payment terms",
+        "description": "Days after the order date that payment is due; drives due dates and days overdue (ORD-016).",
+        "default": Decimal("30"),
+        "min": Decimal("0"),
+        "max": Decimal("365"),
+        "integer": True,
+        "unit": "days",
+    },
+}
+
+
+def get_validation_settings(org_id):
+    """{key: Decimal} for every setting, the org's value or the default."""
+    values = {key: spec["default"] for key, spec in VALIDATION_SETTINGS.items()}
+    rows = db.query(
+        "select setting_key, value from validation_settings where org_id = %s",
+        (org_id,),
+    )
+    for row in rows:
+        if row["setting_key"] in values:
+            values[row["setting_key"]] = Decimal(str(row["value"]))
+    return values
+
+
+def org_order_limits(org_id):
+    """The org's per-status order limits, in order_logic.ORDER_LIMITS shape."""
+    values = get_validation_settings(org_id)
+    return {
+        "ok": values["order_limit.ok"],
+        "shaky": values["order_limit.shaky"],
+        "preferred": None,  # preferred customers are unlimited (ORD-012)
+    }
+
+
+def _serialize_setting(key, value):
+    spec = VALIDATION_SETTINGS[key]
+    as_number = int if spec["integer"] else float
+    return {
+        "key": key,
+        "label": spec["label"],
+        "description": spec["description"],
+        "unit": spec["unit"],
+        "integer": spec["integer"],
+        "min": as_number(spec["min"]),
+        "max": as_number(spec["max"]),
+        "default": as_number(spec["default"]),
+        "value": as_number(value),
+        "customized": value != spec["default"],
+    }
+
+
+def _parse_setting_value(key, raw):
+    """(Decimal, None) or (None, error message) for a PUT body value."""
+    spec = VALIDATION_SETTINGS[key]
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+        return None, "value must be a number"
+    try:
+        value = Decimal(str(raw).strip())
+    except Exception:
+        return None, "value must be a number"
+    if not value.is_finite():
+        return None, "value must be a number"
+    if spec["integer"] and value != value.to_integral_value():
+        return None, "value must be a whole number"
+    if value < spec["min"] or value > spec["max"]:
+        return None, f"value must be between {spec['min']} and {spec['max']}"
+    if value.as_tuple().exponent < -2:
+        return None, "value can have at most two decimal places"
+    return value, None
+
+
+@app.get("/api/settings/validation")
+@login_required
+def list_validation_settings():
+    try:
+        values = get_validation_settings(g.user["org_id"])
+        return {
+            "data": [_serialize_setting(key, values[key]) for key in VALIDATION_SETTINGS]
+        }, 200
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to load validation settings")
+        return {"error": "Unable to load validation settings"}, 500
+
+
+@app.put("/api/settings/validation/<setting_key>")
+@login_required
+@require_role("admin")
+def update_validation_setting(setting_key):
+    if setting_key not in VALIDATION_SETTINGS:
+        return {"error": "Unknown setting"}, 404
+    payload = request.get_json(silent=True) or {}
+    raw = payload.get("value") if isinstance(payload, dict) else None
+    value, error = _parse_setting_value(setting_key, raw)
+    if error:
+        return {"error": error}, 400
+
+    try:
+        db.query(
+            """
+            insert into validation_settings (org_id, setting_key, value, updated_by)
+            values (%s, %s, %s, %s)
+            on conflict (org_id, setting_key) do update
+               set value = excluded.value,
+                   updated_by = excluded.updated_by
+            """,
+            (g.user["org_id"], setting_key, value, g.user["id"]),
+        )
+        return {
+            "message": "Setting updated",
+            "data": _serialize_setting(setting_key, value),
+        }, 200
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to update validation setting")
+        return {"error": "Unable to update validation setting"}, 502
+
+
+@app.delete("/api/settings/validation/<setting_key>")
+@login_required
+@require_role("admin")
+def reset_validation_setting(setting_key):
+    if setting_key not in VALIDATION_SETTINGS:
+        return {"error": "Unknown setting"}, 404
+    try:
+        db.query(
+            "delete from validation_settings where org_id = %s and setting_key = %s",
+            (g.user["org_id"], setting_key),
+        )
+        return "", 204
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to reset validation setting")
+        return {"error": "Unable to reset validation setting"}, 502
+
+
+# --- Outstanding invoices report (C6, ORD-016) ---------------------------------
+# One row per order with a balance: total_amount minus the payments recorded in
+# order_payments. Sorted by customer, then due date (ORD-016). The customer and
+# as-of date filters give the "parts" view GEN-018 asks for.
+#
+# Interim rule, pending DEC-009 (invoice due dates are still undecided): the
+# invoice date is the order date and payment is due a number of days later.
+# The number of days is the org's "invoice.terms_days" validation setting
+# (GEN-011, default 30); INVOICE_TERMS_DAYS is that default.
+
+INVOICE_TERMS_DAYS = int(VALIDATION_SETTINGS["invoice.terms_days"]["default"])
+
+
+def _parse_as_of(value):
+    """The report date from ?as_of=YYYY-MM-DD; today when absent."""
+    if not value:
+        return date.today(), None
+    try:
+        return date.fromisoformat(value), None
+    except ValueError:
+        return None, "as_of must be a date in YYYY-MM-DD format"
+
+
+def _as_date(value):
+    """A date from a date, datetime, or ISO string (tests seed strings)."""
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    return date.fromisoformat(str(value)[:10])
+
+
+def build_outstanding_invoice(row, as_of, terms_days=INVOICE_TERMS_DAYS):
+    """Turn one query row into a report line; pure, so it is unit-tested."""
+    total = Decimal(str(row["total_amount"]))
+    paid = Decimal(str(row["amount_paid"]))
+    invoice_date = _as_date(row["invoice_date"])
+    due_date = invoice_date + timedelta(days=terms_days)
+    return {
+        "order_id": str(row["order_id"]),
+        "order_number": row["order_number"],
+        "customer_id": str(row["customer_id"]),
+        "customer_name": row["customer_name"],
+        "status": row["status"],
+        "invoice_date": invoice_date.isoformat(),
+        "due_date": due_date.isoformat(),
+        "days_overdue": max((as_of - due_date).days, 0),
+        "total_amount": float(total),
+        "amount_paid": float(paid),
+        "amount_due": float(total - paid),
+    }
+
+
+@app.get("/api/reports/outstanding-invoices")
+@login_required
+def report_outstanding_invoices():
+    """Unpaid and part-paid orders, sorted by customer (ORD-016)."""
+    as_of, error = _parse_as_of(request.args.get("as_of", "").strip())
+    if error:
+        return {"error": error}, 400
+    customer_id = request.args.get("customer_id", "").strip() or None
+
+    try:
+        sql = """
+            select o.id as order_id, o.order_number, o.status,
+                   o.created_at as invoice_date, o.total_amount,
+                   c.id as customer_id, c.name as customer_name,
+                   coalesce(
+                     (select sum(p.amount) from order_payments p
+                       where p.order_id = o.id),
+                     0
+                   ) as amount_paid
+            from orders o
+            join customers c on c.id = o.customer_id
+            where o.org_id = %s
+              and o.total_amount > coalesce(
+                    (select sum(p.amount) from order_payments p
+                      where p.order_id = o.id),
+                    0
+                  )
+        """
+        params = [g.user["org_id"]]
+        if customer_id is not None:
+            sql += " and o.customer_id = %s"
+            params.append(customer_id)
+        sql += " order by c.name, o.created_at, o.order_number"
+
+        terms_days = int(
+            get_validation_settings(g.user["org_id"])["invoice.terms_days"]
+        )
+        rows = db.query(sql, tuple(params))
+        invoices = [
+            build_outstanding_invoice(row, as_of, terms_days) for row in rows
+        ]
+
+        # Per-customer subtotals, in the same customer order as the lines.
+        customers = {}
+        for invoice in invoices:
+            entry = customers.setdefault(
+                invoice["customer_id"],
+                {
+                    "customer_id": invoice["customer_id"],
+                    "customer_name": invoice["customer_name"],
+                    "invoice_count": 0,
+                    "amount_due": Decimal("0"),
+                },
+            )
+            entry["invoice_count"] += 1
+            entry["amount_due"] += Decimal(str(invoice["amount_due"]))
+
+        total_due = sum(
+            (entry["amount_due"] for entry in customers.values()), Decimal("0")
+        )
+        return {
+            "data": {
+                "as_of": as_of.isoformat(),
+                "terms_days": terms_days,
+                "invoices": invoices,
+                "customers": [
+                    {**entry, "amount_due": float(entry["amount_due"])}
+                    for entry in customers.values()
+                ],
+                "total_due": float(total_due),
+                "overdue_count": sum(1 for i in invoices if i["days_overdue"] > 0),
+            }
+        }, 200
+
+    except pg_errors.InvalidTextRepresentation:
+        # A non-UUID customer_id cannot match any customer.
+        return {"error": "Customer not found"}, 404
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to build the outstanding invoices report")
+        return {"error": "Unable to build the outstanding invoices report"}, 500
+
+
+# --- Inventory disposition summary (C6, INV-010) ------------------------------
+# How much stock left inventory, and why, per week, month or year:
+# shipped, defective and spoilage, from the inventory_movements ledger.
+# Quantities are units out (a correcting adjustment nets against them).
+#
+# Inventory is global supplier data, but a shipment movement names one
+# organization's order. Following the C1 scoping rule, a member sees movements
+# with no order or whose order is in their organization; an admin sees all.
+
+DISPOSITION_PERIODS = ("week", "month", "year")
+DISPOSITIONS = ("shipped", "defective", "spoilage")
+
+
+def _period_end(start, period):
+    """Last day of the week / month / year that begins on `start`."""
+    if period == "week":
+        return start + timedelta(days=6)
+    if period == "month":
+        next_month = (start.replace(day=28) + timedelta(days=4)).replace(day=1)
+        return next_month - timedelta(days=1)
+    return start.replace(month=12, day=31)
+
+
+def build_disposition_summary(rows, period):
+    """Pivot (period_start, disposition, quantity) rows into one row per period."""
+    periods = {}
+    for row in rows:
+        start = _as_date(row["period_start"])
+        entry = periods.setdefault(
+            start,
+            {
+                "period_start": start.isoformat(),
+                "period_end": _period_end(start, period).isoformat(),
+                **{name: 0 for name in DISPOSITIONS},
+            },
+        )
+        if row["disposition"] in DISPOSITIONS:
+            entry[row["disposition"]] += int(row["quantity"])
+    summary = [periods[key] for key in sorted(periods)]
+    for entry in summary:
+        entry["total"] = sum(entry[name] for name in DISPOSITIONS)
+    totals = {name: sum(e[name] for e in summary) for name in DISPOSITIONS}
+    totals["total"] = sum(totals.values())
+    return summary, totals
+
+
+@app.get("/api/reports/inventory-disposition")
+@login_required
+def report_inventory_disposition():
+    """Units shipped, defective and spoiled per period (INV-010)."""
+    period = request.args.get("period", "month").strip() or "month"
+    if period not in DISPOSITION_PERIODS:
+        return {"error": "period must be week, month or year"}, 400
+
+    today = date.today()
+    start, error = _parse_as_of(request.args.get("from", "").strip())
+    if error:
+        return {"error": "from must be a date in YYYY-MM-DD format"}, 400
+    end, error = _parse_as_of(request.args.get("to", "").strip())
+    if error:
+        return {"error": "to must be a date in YYYY-MM-DD format"}, 400
+    if not request.args.get("from", "").strip():
+        start = today.replace(month=1, day=1)
+    if end < start:
+        return {"error": "to must be on or after from"}, 400
+    item_id = request.args.get("item_id", "").strip() or None
+
+    try:
+        sql = """
+            select date_trunc(%s, m.occurred_at)::date as period_start,
+                   m.disposition,
+                   sum(-m.quantity_delta) as quantity
+            from inventory_movements m
+            left join orders o on o.id = m.order_id
+            where m.disposition is not null
+              and m.occurred_at >= %s
+              and m.occurred_at < %s
+        """
+        params = [period, start, end + timedelta(days=1)]
+        if g.user["role"] != "admin":
+            sql += " and (m.order_id is null or o.org_id = %s)"
+            params.append(g.user["org_id"])
+        if item_id is not None:
+            sql += " and m.inventory_item_id = %s"
+            params.append(item_id)
+        sql += " group by 1, 2 order by 1, 2"
+
+        rows = db.query(sql, tuple(params))
+        summary, totals = build_disposition_summary(rows, period)
+        return {
+            "data": {
+                "period": period,
+                "from": start.isoformat(),
+                "to": end.isoformat(),
+                "periods": summary,
+                "totals": totals,
+            }
+        }, 200
+
+    except pg_errors.InvalidTextRepresentation:
+        return {"error": "Inventory item not found"}, 404
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to build the inventory disposition report")
+        return {"error": "Unable to build the inventory disposition report"}, 500
 
 
 ticket_routes.register(app, login_required, require_role)

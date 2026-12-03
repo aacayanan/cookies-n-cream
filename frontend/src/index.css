@@ -160,3 +160,47 @@
     @apply bg-background text-foreground;}
   html {
     @apply font-sans;}}
+
+[data-print-only] {
+  display: none;
+}
+
+@media print {
+  @page {
+    margin: 0.6in;
+  }
+
+  html,
+  body {
+    background: #fff !important;
+    color: #000 !important;
+  }
+
+  [data-print-hide] {
+    display: none !important;
+  }
+
+  [data-print-only] {
+    display: block !important;
+  }
+
+  [data-print-content] {
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+
+  [data-print-card] {
+    break-inside: avoid;
+    box-shadow: none !important;
+  }
+
+  [data-print-card] li {
+    break-inside: avoid;
+  }
+
+  a {
+    color: inherit !important;
+    text-decoration: none !important;
+  }
+}
+

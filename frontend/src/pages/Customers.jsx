@@ -12,6 +12,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { StatusPill } from "@/components/StatusPill";
+import PrintButton from "@/components/PrintButton";
+import ScreenHelp from "@/components/ScreenHelp";
 import { isAdmin } from "@/lib/auth";
 import { listCustomers } from "@/lib/customers-api";
 
@@ -35,7 +37,9 @@ function Customers() {
           })
           .catch((err) => {
             if (ignore) return;
-            setError(err instanceof Error ? err.message : "Unable to load customers");
+            setError(
+              err instanceof Error ? err.message : "Unable to load customers",
+            );
           })
           .finally(() => {
             if (!ignore) setLoading(false);
@@ -52,6 +56,11 @@ function Customers() {
 
   return (
     <div>
+      <header data-print-only className="mb-6 border-b border-black pb-3">
+        <p className="text-sm font-semibold">ICE TRACK</p>
+        <p className="text-xs">Customer records</p>
+      </header>
+
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Customers</h1>
@@ -59,25 +68,30 @@ function Customers() {
             Customer records reused by orders, shipments, and trouble tickets.
           </p>
         </div>
-        {isAdmin() && (
-          <Link to="/customers/new" className={buttonVariants()}>
-            <UserPlus aria-hidden="true" />
-            Add customer
-          </Link>
-        )}
+        <div className="flex items-center gap-2" data-print-hide>
+          <ScreenHelp screen="customers" />
+          <PrintButton />
+          {isAdmin() && (
+            <Link to="/customers/new" className={buttonVariants()}>
+              <UserPlus aria-hidden="true" />
+              Add customer
+            </Link>
+          )}
+        </div>
       </div>
 
-      <Card className="mt-6">
+      <Card className="mt-6" data-print-card>
         <CardHeader className="border-b border-border pb-4">
           <CardTitle>Customer list</CardTitle>
           <CardAction>
             <span className="text-sm text-muted-foreground">
-              {customers.length} {customers.length === 1 ? "customer" : "customers"}
+              {customers.length}{" "}
+              {customers.length === 1 ? "customer" : "customers"}
             </span>
           </CardAction>
         </CardHeader>
         <CardContent>
-          <div className="pb-4">
+          <div className="pb-4" data-print-hide>
             <Label htmlFor="customer-search" className="sr-only">
               Search customers
             </Label>
@@ -139,6 +153,7 @@ function Customers() {
                       <StatusPill status={customer.status} />
                       <ChevronRight
                         className="size-4 text-muted-foreground"
+                        data-print-hide
                         aria-hidden="true"
                       />
                     </div>

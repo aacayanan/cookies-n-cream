@@ -99,6 +99,10 @@ def fake_db(monkeypatch):
         "eta_row": {"expected_date": "2026-12-10"},
         "available_row": {"quantity_available": 5},
         "latest_payment_row": {"latest": "2026-12-02"},
+        "movement_rows": [],  # rows returned for `from inventory_movements` (C6)
+        "validation_setting_rows": [],  # rows returned for `from validation_settings` (C6)
+        "help_rows": [],  # rows returned for help_content statements (C6)
+        "value_list_rows": [],  # rows returned for `from value_list_items` (C6)
         "raise_on_query": None,  # exception to raise from query()
         "query_raise": None,  # exception to raise for matching SQL only
         "query_raise_on": None,  # SQL substring that triggers query_raise
@@ -186,6 +190,10 @@ def fake_db(monkeypatch):
         "inventory_items": "inventory_rows",
         "customer_addresses": "customer_address_rows",
         "customers": "customer_rows",
+        "help_content": "help_rows",
+        "inventory_movements": "movement_rows",
+        "validation_settings": "validation_setting_rows",
+        "value_list_items": "value_list_rows",
         "shipments": "shipment_rows",
         "shipment_events": "shipment_event_rows",
         "shipment_boxes": "shipment_box_rows",
@@ -215,6 +223,9 @@ def fake_db(monkeypatch):
         # in the query. A later table in a join or a subquery does not change
         # which table the statement is about.
         table = _primary_table(lowered)
+        if not table and lowered.lstrip().startswith("insert into help_content"):
+            # The help upsert has no `from`; its RETURNING row comes from here.
+            table = "help_content"
         key = state["rows_by_table"].get(table)
         if key is not None:
             return state[key]

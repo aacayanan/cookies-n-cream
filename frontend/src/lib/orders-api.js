@@ -20,8 +20,14 @@ export const ORDER_LIMITS = {
   preferred: null,
 };
 
-export const ORDER_LIMIT_HELP =
-  "Preferred is unlimited, OK up to $3,000, Shaky up to $500 per order.";
+// One-line description of the limits, e.g. for the order form header.
+// `limits` is the org's limits (useOrderLimits, GEN-011); defaults otherwise.
+export function formatOrderLimitHelp(limits = ORDER_LIMITS) {
+  const dollars = (value) => `$${Number(value).toLocaleString("en-US")}`;
+  return `Preferred is unlimited, OK up to ${dollars(limits.ok)}, Shaky up to ${dollars(limits.shaky)} per order.`;
+}
+
+export const ORDER_LIMIT_HELP = formatOrderLimitHelp();
 
 async function request(url, options) {
   const response = await apiFetch(url, options);
@@ -205,6 +211,6 @@ export function validateOrderForm(form, { requireLines = true } = {}) {
   return errors;
 }
 
-export function orderLimitFor(customerStatus) {
-  return ORDER_LIMITS[customerStatus] ?? ORDER_LIMITS.ok;
+export function orderLimitFor(customerStatus, limits = ORDER_LIMITS) {
+  return customerStatus in limits ? limits[customerStatus] : limits.ok;
 }

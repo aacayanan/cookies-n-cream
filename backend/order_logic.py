@@ -71,14 +71,20 @@ def compute_order_totals(lines: list[dict[str, Any]]) -> Decimal:
     return _money(subtotal)
 
 
-def check_order_limit(customer_status: str, total: Any) -> tuple[bool, Decimal | None]:
+def check_order_limit(
+    customer_status: str,
+    total: Any,
+    limits: dict[str, Decimal | None] | None = None,
+) -> tuple[bool, Decimal | None]:
     """True when `total` is within the customer status's limit (ORD-012).
 
     Returns (ok, limit); `limit` is None for a preferred customer. An unknown
     status is treated as the neutral `ok` limit so a bad value cannot silently
-    grant unlimited order value.
+    grant unlimited order value. `limits` is the organization's limits from
+    the C6 validation settings (GEN-011); ORDER_LIMITS when not given.
     """
-    limit = ORDER_LIMITS.get(customer_status, ORDER_LIMITS["ok"])
+    limits = ORDER_LIMITS if limits is None else limits
+    limit = limits.get(customer_status, limits["ok"])
     if limit is None:
         return True, None
     return _money(total) <= limit, limit

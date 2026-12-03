@@ -11,11 +11,13 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import FormField from "@/components/FormField";
+import ScreenHelp from "@/components/ScreenHelp";
+import { useOrderLimits } from "@/lib/validation-settings-api";
 import { listCustomers } from "@/lib/customers-api";
 import { formatMoney, formatStatus } from "@/lib/format";
 import {
-  ORDER_LIMIT_HELP,
+  formatOrderLimitHelp,
   checkAvailability,
   createOrder,
   emptyOrderForm,
@@ -30,13 +32,18 @@ import { cn } from "@/lib/utils";
 const fieldClasses =
   "h-8 w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 text-base transition-colors outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 md:text-sm";
 
+// Field help (GEN-021/022) comes from the shared FormField. The help key is
+// "order.<field>", with any line index dropped: line_item_0 -> order.line_item.
 function Field({ id, label, error, children }) {
   return (
-    <div className="flex flex-col gap-2">
-      <Label htmlFor={id}>{label}</Label>
+    <FormField
+      id={id}
+      label={label}
+      error={error}
+      helpKey={`order.${id.replace(/_\d+$/, "")}`}
+    >
       {children}
-      {error && <p className="text-xs text-destructive">{error}</p>}
-    </div>
+    </FormField>
   );
 }
 
@@ -112,7 +119,9 @@ function OrderNew() {
     [form.lines, inventoryById],
   );
 
-  const limit = customer ? orderLimitFor(customer.status) : null;
+  // GEN-011: the org's limits; the server enforces the same values.
+  const limits = useOrderLimits();
+  const limit = customer ? orderLimitFor(customer.status, limits) : null;
   const overLimit = limit !== null && subtotal > limit;
 
   // ORD-008/009: check stock as the lines change. A shortage shows the
@@ -246,11 +255,12 @@ function OrderNew() {
           <ArrowLeft className="size-4" />
           Back to orders
         </Link>
-        <h1 className="mt-2 text-2xl font-semibold tracking-tight">
-          New order
-        </h1>
+        <div className="mt-2 flex items-center justify-between gap-4">
+          <h1 className="text-2xl font-semibold tracking-tight">New order</h1>
+          <ScreenHelp screen="order-new" />
+        </div>
         <p className="mt-1 text-sm text-muted-foreground">
-          {ORDER_LIMIT_HELP}
+          {formatOrderLimitHelp(limits)}
         </p>
       </div>
 

@@ -11,6 +11,8 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import PrintButton from "@/components/PrintButton";
+import ScreenHelp from "@/components/ScreenHelp";
 import { StatusPill } from "@/components/StatusPill";
 import { listOrders } from "@/lib/orders-api";
 import { formatMoney, formatStatus } from "@/lib/format";
@@ -54,6 +56,12 @@ function Orders() {
 
   return (
     <div className="flex flex-col gap-6">
+      <header data-print-only className="border-b border-black pb-3">
+        <p className="text-sm font-semibold">ICE TRACK</p>
+        <p className="text-xs">
+          Orders · printed {new Date().toLocaleDateString()}
+        </p>
+      </header>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Orders</h1>
@@ -61,11 +69,15 @@ function Orders() {
             Enter orders, reserve stock and record payment dates.
           </p>
         </div>
-        {/* DEC-002: members create and read their own organization's orders. */}
-        <Link to="/orders/new" className={buttonVariants()}>
-          <Plus />
-          New order
-        </Link>
+        <div className="flex items-center gap-2" data-print-hide>
+          <ScreenHelp screen="orders" />
+          <PrintButton />
+          {/* DEC-002: members create and read their own organization's orders. */}
+          <Link to="/orders/new" className={buttonVariants()}>
+            <Plus />
+            New order
+          </Link>
+        </div>
       </div>
 
       <Card>

@@ -11,11 +11,12 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { StatusPill } from "@/components/StatusPill";
+import FormField from "@/components/FormField";
+import ValueListInput from "@/components/ValueListInput";
+import ScreenHelp from "@/components/ScreenHelp";
 import { isAdmin } from "@/lib/auth";
 import {
-  CUSTOMER_STATUS_HELP,
   createCustomer,
   emptyCustomerForm,
   validateCustomerForm,
@@ -26,16 +27,6 @@ import { cn } from "@/lib/utils";
 // Must match the Input component's styling so <select>s blend into the form.
 const fieldClasses =
   "h-8 w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 text-base transition-colors outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 md:text-sm";
-
-function Field({ id, label, error, children }) {
-  return (
-    <div className="flex flex-col gap-2">
-      <Label htmlFor={id}>{label}</Label>
-      {children}
-      {error && <p className="text-xs text-destructive">{error}</p>}
-    </div>
-  );
-}
 
 function CustomerNew() {
   const navigate = useNavigate();
@@ -58,7 +49,9 @@ function CustomerNew() {
       const value = event.target.value;
       setForm((prev) => ({ ...prev, [field]: value }));
       // Clear this field's error as soon as the user edits it.
-      setErrors((prev) => (prev[field] ? { ...prev, [field]: undefined } : prev));
+      setErrors((prev) =>
+        prev[field] ? { ...prev, [field]: undefined } : prev,
+      );
     };
   }
 
@@ -76,7 +69,9 @@ function CustomerNew() {
       navigate(created?.id ? `/customers/${created.id}` : "/customers");
     } catch (error) {
       setMessage(
-        error instanceof Error ? error.message : "Unable to connect to the backend",
+        error instanceof Error
+          ? error.message
+          : "Unable to connect to the backend",
       );
     } finally {
       setIsSubmitting(false);
@@ -97,11 +92,13 @@ function CustomerNew() {
         Back to customers
       </Link>
 
-      <h1 className="mt-3 text-2xl font-semibold tracking-tight">
-        Add customer
-      </h1>
+      <div className="mt-3 flex items-center justify-between gap-4">
+        <h1 className="text-2xl font-semibold tracking-tight">Add customer</h1>
+        <ScreenHelp screen="customer-new" />
+      </div>
       <p className="mt-2 text-sm text-muted-foreground">
         Customer records are reused by orders, shipments, and trouble tickets.
+        Fields marked <span className="text-destructive">*</span> are required.
       </p>
 
       <form onSubmit={handleSubmit} noValidate>
@@ -113,28 +110,36 @@ function CustomerNew() {
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
-            <Field id="name" label="Name" error={errors.name}>
+            <FormField
+              id="name"
+              helpKey="customer.name"
+              label="Name"
+              error={errors.name}
+            >
               <Input
                 id="name"
                 value={form.name}
                 onChange={update("name")}
                 placeholder="ACME Distribution"
-                aria-invalid={Boolean(errors.name)}
               />
-            </Field>
+            </FormField>
 
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field id="email" label="Email" error={errors.email}>
+              <FormField
+                id="email"
+                helpKey="customer.email"
+                label="Email"
+                error={errors.email}
+              >
                 <Input
                   id="email"
                   type="email"
                   value={form.email}
                   onChange={update("email")}
                   placeholder="orders@example.com"
-                  aria-invalid={Boolean(errors.email)}
                 />
-              </Field>
-              <Field id="phone" label="Phone">
+              </FormField>
+              <FormField id="phone" helpKey="customer.phone" label="Phone">
                 <Input
                   id="phone"
                   type="tel"
@@ -142,10 +147,10 @@ function CustomerNew() {
                   onChange={update("phone")}
                   placeholder="555-0142"
                 />
-              </Field>
+              </FormField>
             </div>
 
-            <Field id="status" label="Status">
+            <FormField id="status" helpKey="customer.status" label="Status">
               <select
                 id="status"
                 value={form.status}
@@ -156,14 +161,9 @@ function CustomerNew() {
                 <option value="ok">OK</option>
                 <option value="shaky">Shaky</option>
               </select>
-              <p className="text-xs text-muted-foreground">
-                {CUSTOMER_STATUS_HELP}
-              </p>
-            </Field>
+            </FormField>
             <div>
-              <p className="mb-1.5 text-xs text-muted-foreground">
-                Preview:
-              </p>
+              <p className="mb-1.5 text-xs text-muted-foreground">Preview:</p>
               <StatusPill status={form.status} />
             </div>
           </CardContent>
@@ -177,8 +177,9 @@ function CustomerNew() {
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
-            <Field
+            <FormField
               id="address_line_1"
+              helpKey="customer.address_line_1"
               label="Address line 1"
               error={errors.address_line_1}
             >
@@ -187,45 +188,54 @@ function CustomerNew() {
                 value={form.address_line_1}
                 onChange={update("address_line_1")}
                 placeholder="1200 Harbor Blvd"
-                aria-invalid={Boolean(errors.address_line_1)}
               />
-            </Field>
-            <Field id="address_line_2" label="Address line 2 (optional)">
+            </FormField>
+            <FormField
+              id="address_line_2"
+              helpKey="customer.address_line_2"
+              label="Address line 2"
+            >
               <Input
                 id="address_line_2"
                 value={form.address_line_2}
                 onChange={update("address_line_2")}
                 placeholder="Suite 400"
               />
-            </Field>
+            </FormField>
             <div className="grid gap-4 sm:grid-cols-3">
-              <Field id="city" label="City">
+              <FormField id="city" helpKey="customer.city" label="City">
                 <Input
                   id="city"
                   value={form.city}
                   onChange={update("city")}
                   placeholder="Seattle"
                 />
-              </Field>
-              <Field id="state" label="State">
-                <Input
+              </FormField>
+              <FormField id="state" helpKey="customer.state" label="State">
+                <ValueListInput
                   id="state"
+                  listKey="customer.state"
                   value={form.state}
                   onChange={update("state")}
                   placeholder="WA"
                 />
-              </Field>
-              <Field id="postal_code" label="Postal code">
+              </FormField>
+              <FormField
+                id="postal_code"
+                helpKey="customer.postal_code"
+                label="Postal code"
+              >
                 <Input
                   id="postal_code"
                   value={form.postal_code}
                   onChange={update("postal_code")}
                   placeholder="98104"
                 />
-              </Field>
+              </FormField>
             </div>
-            <Field
+            <FormField
               id="region_id"
+              helpKey="customer.region_id"
               label="Shipping region"
               error={errors.region_id}
             >
@@ -242,7 +252,7 @@ function CustomerNew() {
                   </option>
                 ))}
               </select>
-            </Field>
+            </FormField>
           </CardContent>
         </Card>
 
@@ -274,8 +284,9 @@ function CustomerNew() {
 
             {!form.billingSame && (
               <>
-                <Field
+                <FormField
                   id="billing_line_1"
+                  helpKey="customer.billing_line_1"
                   label="Address line 1"
                   error={errors.billing_line_1}
                 >
@@ -284,42 +295,58 @@ function CustomerNew() {
                     value={form.billing_line_1}
                     onChange={update("billing_line_1")}
                     placeholder="1200 Harbor Blvd"
-                    aria-invalid={Boolean(errors.billing_line_1)}
                   />
-                </Field>
-                <Field id="billing_line_2" label="Address line 2 (optional)">
+                </FormField>
+                <FormField
+                  id="billing_line_2"
+                  helpKey="customer.billing_line_2"
+                  label="Address line 2"
+                >
                   <Input
                     id="billing_line_2"
                     value={form.billing_line_2}
                     onChange={update("billing_line_2")}
                     placeholder="Attn: Accounts Payable"
                   />
-                </Field>
+                </FormField>
                 <div className="grid gap-4 sm:grid-cols-3">
-                  <Field id="billing_city" label="City">
+                  <FormField
+                    id="billing_city"
+                    helpKey="customer.billing_city"
+                    label="City"
+                  >
                     <Input
                       id="billing_city"
                       value={form.billing_city}
                       onChange={update("billing_city")}
                       placeholder="Seattle"
                     />
-                  </Field>
-                  <Field id="billing_state" label="State">
-                    <Input
+                  </FormField>
+                  <FormField
+                    id="billing_state"
+                    helpKey="customer.billing_state"
+                    label="State"
+                  >
+                    <ValueListInput
                       id="billing_state"
+                      listKey="customer.state"
                       value={form.billing_state}
                       onChange={update("billing_state")}
                       placeholder="WA"
                     />
-                  </Field>
-                  <Field id="billing_postal" label="Postal code">
+                  </FormField>
+                  <FormField
+                    id="billing_postal"
+                    helpKey="customer.billing_postal"
+                    label="Postal code"
+                  >
                     <Input
                       id="billing_postal"
                       value={form.billing_postal}
                       onChange={update("billing_postal")}
                       placeholder="98104"
                     />
-                  </Field>
+                  </FormField>
                 </div>
               </>
             )}
@@ -332,7 +359,7 @@ function CustomerNew() {
             <CardDescription>Optional internal notes.</CardDescription>
           </CardHeader>
           <CardContent>
-            <Field id="notes" label="Notes">
+            <FormField id="notes" helpKey="customer.notes" label="Notes">
               <textarea
                 id="notes"
                 value={form.notes}
@@ -341,7 +368,7 @@ function CustomerNew() {
                 className={cn(fieldClasses, "h-auto resize-y py-2")}
                 placeholder="Delivery preferences, terms, account history…"
               />
-            </Field>
+            </FormField>
           </CardContent>
           {message && (
             <p
