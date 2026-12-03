@@ -8,13 +8,13 @@
 - [ ] Signature page completed
 - [ ] Project plan documented
 - [ ] Development estimate updated
-- [x] Labor-hour estimate updated
-- [x] Requirements updated
+- [ ] Labor-hour estimate updated
+- [ ] Requirements updated
 - [ ] Design artifacts included
 - [ ] Code and test artifacts included
-- [x] Risk status updated
+- [ ] Risk status updated
 - [ ] Independent system test documented
-- [x] Team timesheets updated
+- [ ] Team timesheets updated
 - [ ] At least five optional review items included for an overall teamwork grade of A
 
 ---
@@ -184,7 +184,7 @@ Select one method discussed in class:
 | Measure       |                           Planned |                     Actual to date | Variance | Notes                                                                                        |
 | ------------- | --------------------------------: | ---------------------------------: | -------: | -------------------------------------------------------------------------------------------- |
 | Software size |            Approximately 8900 LOC |                   Not measured yet |      N/A | Initial estimate from the software size section                                              |
-| Labor hours   | To be tracked by each team member |                          57 hours |      N/A | Tracked in §11 Team Timesheets; as of 12/02/26 (includes C3 order entry, ~4 h)                           |
+| Labor hours   | To be tracked by each team member |                          48 hours |      N/A | Tracked in §11 Team Timesheets; as of 12/02/26                                                          |
 | Schedule      |     Six week development schedule | Planning and setup are in progress |      TBD | Frontend and backend setup, requirements, testing, design, database tasks have been assigned |
 
 ---
@@ -200,11 +200,11 @@ Select one method discussed in class:
 | 1.2 Screen and dashboard design             | Matthew / Nico            |              20 |            2 |              18 | Includes dashboard, navigation, and main-screen designs                         |
 | 1.3 Technical and repository setup          | Tony / Nico / Marcos / Aaron |          40 |           11 |              29 | Includes React, Flask, Supabase, GitHub Workspace, and configuration management |
 | 1.4 Login, roles, navigation, and dashboard | Aaron / Tony             |              45 |           15 |              30 | Initial frontend and backend integration; B1 RBAC + invitation flow (12/01/26)  |
-| 1.5 Customer, order, and inventory features | Tony / Nico / Aaron      |              50 |           11 |              39 | Includes customer records, order entry, and inventory checking; C1 schema foundations and C2 customers module, plus C3 order entry (~4 h, 12/02/26) |
-| 1.6 Shipment tracking and trouble tickets   | Alex / Tony              |              40 |             9 |              39 | Includes activity logs and issue tracking; C4 shipments module (12/02/26)       |
+| 1.5 Customer, order, and inventory features | Tony / Nico / Aaron      |              50 |            7 |              43 | Includes customer records, order entry, and inventory checking; C1 schema foundations and C2 customers module (12/02/26) |
+| 1.6 Shipment tracking and trouble tickets   | Alex / Tony              |              40 |            4 |              36 | Includes activity logs and issue tracking                                       |
 | 1.7 Test planning and execution             | Patricia / Aaron         |              35 |            8 |              27 | Includes test cases, requirements coverage, and defect testing                  |
 | 1.8 Documentation and final demonstration   | Aaron / All members      |              30 |            0 |              30 | Includes project documentation and presentation preparation                     |
-| **Total**                                   |                          |         **280** |       **57** |         **223** | Actuals rolled up from §11 Team Timesheets as of 12/02/26                        |
+| **Total**                                   |                          |         **280** |       **48** |         **232** | Actuals rolled up from §11 Team Timesheets as of 12/02/26                        |
 
 ---
 
@@ -227,14 +227,11 @@ The initial delivery will focus on the basic user flow, dashboard, authenticatio
 
 **Update (12/01/26, ticket B1 — RBAC):** Role-based access control is implemented against the org-based revision of DEC-002 (see `meeting-notes/DECISIONS.md`): a new `organizations` tenancy layer (`profiles.org_id`; `customers`/`orders`/`shipments`/`trouble_tickets` carry `org_id`; inventory stays global), `login_required` now loads the caller's profile on every protected request (deny-by-default 403 for missing profiles, deactivated accounts barred, role changes take effect immediately), and a `require_role` decorator gates admin-only endpoints. Open signup is retired (DEC-003 core): `/api/signup` returns 410, replaced by the invitation flow — org-admin-only `POST /api/invitations` (7-day single-use tokens stored as SHA-256 hashes) and public `POST /api/invitations/<token>/accept` creating the account with the invited role + organization — plus a dev seed script (`backend/db/seed_dev.py`) for the first admin. Frontend: the session carries `role`/`org`, `/accept-invite` replaces `/signup`, and an admin-only Invitations page manages links (hidden for members; the backend enforces regardless). 71 pytest cases pass offline; the full matrix was verified end-to-end in Docker (admin invite → member accept → member 403 on admin ops → deactivation bars the next request).
 
-**Update (12/02/26, ticket C4 — Shipments):** The shipment module is live end-to-end against the local Postgres (REQ-008, UC-07, SHP-001–SHP-014, GEN-030, NB-004). A shipment carries its boxes, each with its own shipping method and vendor (SHP-003); the shipping cost is derived from the maintained rate, never from the client (DEC-021). The shipping catalogue — a global destination-region list and the organization's methods, vendors and rates — is admin-maintained, and a vendor is offered for an order only when the shipping types agree and a rate exists for the destination region (SHP-004/005/006). Shipments are queryable by customer, destination, status and dates (SHP-007); every status change appends to the append-only activity history (NB-004); a lost or damaged box stores the problem, vendor and cost and opens a linked trouble ticket (SHP-008/009); a reshipment points back at the original (SHP-010); and a `BEFORE DELETE` trigger retains shipment status until 30 days past the later of full delivery and payment (SHP-011). The three shipment-status reports land as JSON endpoints, with the print facility to follow in C6 (SHP-012/013/014). A customer shipping address can no longer change once the customer has a shipment (GEN-030). **Two C4 criteria were blocked on C3 at the time**: consuming order reservations when a partial shipment is created, and billing shipping charges already incurred when a shipped order is modified or cancelled (ORD-014) — the data both need (the shipped quantity per order line and the rate-derived shipping cost) shipped with C4. That follow-up work (issue #34, under #17) — consuming reservations on shipment, billing incurred shipping charges, populating `payment_received_at` with the order payment date (ORD-015), and widening `GET /api/orders` while keeping the shipment form's shape — is completed by C3 below.
-
-**Update (12/02/26, ticket C3 — Order entry):** The Orders module is live end-to-end against the local Postgres (REQ-006, UC-05, ORD-001/003/005/006/008–012/015, GEN-028/031/032). An order carries multiple inventory lines (flavor + container size), server-computed line costs, the requested shipping type, the desired receipt date and expected ship date, and a total that includes the rate-derived shipping once a shipment exists; a client-supplied price, total or shipping cost is ignored. Entry checks stock and reserves the full requested quantity atomically — the conditional `quantity_committed` update is re-evaluated under the row lock, and an auditable `inventory_reservations` row records the claim. A shortage returns the available quantity and the next planned-receipt date, and the user can raise a trouble ticket (ORD-011). Order-size limits are enforced by customer status: preferred unlimited, OK $3,000, shaky $500 (ORD-012). Payment dates are recorded in `order_payments` and mirrored to `shipments.payment_received_at` so the C4 retention trigger has its milestone (ORD-015). Cancelling an unfinished order releases its reservations and restores `quantity_committed`; a partially shipped order keeps the unshipped balance reserved, and cancelling or modifying after shipment bills the shipping already incurred (ORD-014). The C4 handoff is complete: `POST /api/shipments` consumes reservations for exactly the shipped quantity, and `GET /api/orders` was widened while keeping the shipment form's `items[]` shape. DEC-023 records the interim order-lifecycle, reservation, limit and role rules (DEC-006/008/009/010 remain open); print/invoice (ORD-013/016) stays with C6 and the ticket lifecycle with C5. The new schema migration (`04_20261202_c3_orders.sql` + rollback) and its verification harness, 291 offline pytest cases (4 skipped real-Postgres checks), the concurrency test (two simultaneous 7-unit reservations against 10 available — exactly one succeeds), and a live create → partial-shipment → cancel → payment walkthrough all pass. Estimated 3–5 hours.
-
 **Update (12/02/26, ticket C2 — Customers):** The Customers module is live end-to-end against the local Postgres (REQ-005, UC-04, ORD-002). Five org-scoped routes cover list/detail/create/update/delete: both roles read their own organization's customers, while create/update/delete are admin-only (DEC-002). Each customer stores a `preferred`/`ok`/`shaky` status plus separate shipping and billing address rows; names are free text stored verbatim, so hyphenated components survive (GEN-013, e.g. "Mary-Jane Smith-Lee"). Validation requires a name and shipping address line 1, restricts status to the enum values, and format-checks an optional email (GEN-010); billing defaults to shipping. Search uses the DEC-020 syntax — `*` any run and `?` one character, with literal `%`/`_` escaped — translated to a bound `ILIKE` across name, email, and phone (GEN-014, UT-028). Deletes are hard deletes and return 409 when an order references the customer. The previously mock-only `Customers`/`CustomerNew`/`CustomerDetail` pages now read and write the API through `frontend/src/lib/customers-api.js`; the placeholder data module was removed, and Add/Edit/Delete are hidden for members (the backend enforces regardless). 105 pytest cases pass offline (1 skipped: the real-Postgres schema check); the CRUD, validation, search, RBAC, 409, and 503 paths were also exercised against the live database.
 
 **Update (11/22/26):** Data endpoints are now enforced server-side: a `login_required` decorator on the backend verifies the `Authorization: Bearer` token against Supabase Auth and rejects unauthenticated, invalid, or expired requests with 401 (`/api/health`, `/api/login`, and `/api/signup` remain public). The `/api/inventory` table-name mismatch was fixed (`inventory_items`), and CORS is restricted to a configurable origin allowlist (`CORS_ORIGINS`). This closes the API-side halves of risks R-002 and R-005.
 
+**Update (12/02/26, ticket C3 sub-issue #34 — order logic):** The pure business rules the C4 sub-ticket left blocked on C3 now exist as a standalone module, `backend/order_logic.py`, with 24 offline unit tests (`backend/tests/test_order_logic_unit.py`, UT-072–UT-079). It covers: deriving unshipped/partial/full fulfillment from shipped box quantities (no stored flag, DEC-021); consuming and restoring `quantity_committed` when box quantities change (partial shipments leave the balance reserved); summing rate-derived shipping cost (client costs never used); ORD-014 post-shipment billing on modify/cancel via an explicit `shipping_adjustment_amount` (positive = charge due, negative = refund); ORD-015 payment-date sync to `shipments.payment_received_at`; handling the C4 retention guard (`ICE01` → 409) during order teardown; and the read-only `GET /api/orders` shape the shipment form depends on. **Not yet done:** the module is not wired into `app.py` — the `/api/orders` create/modify/cancel routes, the reservation transaction and the order-module UI are still open under C3 (issue #17). The earlier route-level test file `test_order_logic.py` exercises those unbuilt routes and fails until they exist, so it is tracked as planned (UT-030–UT-032), not passing.
 
 #### Performance-Related Requirements
 
@@ -277,9 +274,9 @@ The following performance requirements are preliminary and may be refined during
 | REQ-003        | Role-based access for administrators and members    | Application Software                | Sprint 1                                                                | Critical            | Implemented (B1, 12/01/26) |        |
 | REQ-004        | Dashboard and navigation                            | Application Software                | Sprint 1                                                                | Critical            | In progress |        |
 | REQ-005        | Customer creation and customer viewing              | Application Software / User Process | Sprint 1                                                                | High                | Implemented (C2, 12/02/26) |        |
-| REQ-006        | Order entry and order status management             | Application Software / User Process | Sprint 2                                                                | Critical            | Implemented (C3) |        |
+| REQ-006        | Order entry and order status management             | Application Software / User Process | Sprint 2                                                                | Critical            | Proposed    |   In progress (C3 logic helpers + unit tests 12/02/26; routes and UI pending)     |
 | REQ-007        | Inventory checking and updating                     | Application Software / User Process | Sprint 2                                                                | Critical            | Proposed    |        |
-| REQ-008        | Shipment tracking and activity logs                 | Application Software / User Process | Sprint 2                                                                | High                | Implemented (C4 + C3, 12/02/26) |        |
+| REQ-008        | Shipment tracking and activity logs                 | Application Software / User Process | Sprint 2                                                                | High                | In progress |        |
 | REQ-009        | Trouble-ticket creation and tracking                | Application Software / User Process | Sprint 3                                                                | High                | Proposed    |        |
 | REQ-010        | Administrative metrics and account management       | Application Software                | Later increment                                                         | Medium              | Proposed    |        |
 | REQ-011        | Data validation, error handling, and basic security | Application Software                | Sprint 1 and later increments                                           | Critical            | In progress |        |
@@ -347,7 +344,7 @@ The requirements are organized around the main ICE TRACK workflow and can be all
 
 [database-erd.pdf](https://github.com/user-attachments/files/34155091/database-erd.pdf)
 
-**Source:** `backend/db/init/` — `01_schema.sql` (ported 12/01/26 from `supabase/migrations/20261024000000_initial_schema.sql`, original authored by Marcos Munez, commit `491aada`, 10/25/26) plus `02_20261202_c1_schema_expansion.sql` (ticket C1, 12/02/26), `03_20261202_c4_shipments.sql` (ticket C4, 12/02/26) and `04_20261202_c3_orders.sql` (ticket C3, 12/02/26). The schema defines **26 tables** (the original 8 plus `users`, `sessions`, `organizations`, `invitations`, `customer_addresses`, `product_flavors`, `container_sizes`, `planned_receipts`, `inventory_movements`, `regions`, `shipping_methods`, `shipping_vendors`, `shipping_rates`, `shipment_boxes`, `shipment_box_items`, `shipment_loss_damage`, `inventory_reservations`, and `order_payments`) and **13 enums** (`user_role`, `order_status`, `shipment_status`, `ticket_priority`, `ticket_status`, `customer_status`, `customer_address_kind`, `inventory_movement_type`, `inventory_disposition`, `planned_receipt_status`, `vendor_rating`, `shipment_loss_damage_type`, `reservation_status`), auto-applied by the Compose `db` service on first start in filename order.
+**Source:** `backend/db/init/` — `01_schema.sql` (ported 12/01/26 from `supabase/migrations/20261024000000_initial_schema.sql`, original authored by Marcos Munez, commit `491aada`, 10/25/26) plus `02_20261202_c1_schema_expansion.sql` (ticket C1, 12/02/26). The schema defines **17 tables** (the original 8 plus `users`, `sessions`, `organizations`, `invitations`, `customer_addresses`, `product_flavors`, `container_sizes`, `planned_receipts`, and `inventory_movements`) and **10 enums** (`user_role`, `order_status`, `shipment_status`, `ticket_priority`, `ticket_status`, `customer_status`, `customer_address_kind`, `inventory_movement_type`, `inventory_disposition`, `planned_receipt_status`), auto-applied by the Compose `db` service on first start in filename order.
 
 > [!note]
 > **Migration convention (DEC-019, 12/02/26).** `01_schema.sql` is the baseline and is not edited by later tickets. Each schema change is a forward migration `backend/db/init/<NN>_<YYYYMMDD>_<slug>.sql` with a paired rollback in `backend/db/down/` — rollbacks live outside `backend/db/init/` because the Postgres image runs every top-level `*.sql` there on a fresh volume. There is no migration runner and no version table; applying to an existing volume is a documented manual step, and `backend/db/verify/verify_c1_schema.sh` verifies the chain against a scratch database.
@@ -369,11 +366,6 @@ The requirements are organized around the main ICE TRACK workflow and can be all
 - **(New 12/02/26, C1 — inventory ledger)** `inventory_movements` is an append-only history of every stock change: `movement_type` (`receipt`/`shipment`/`adjustment`), a signed `quantity_delta`, a `disposition` (`shipped`/`defective`/`spoilage`), the `order_id` a shipped disposition belongs to, `occurred_at`, and `created_by` (INV-006/007/008, GEN-006). `quantity_on_hand` is only ever changed by `apply_inventory_movement()`, which moves the counter and appends the ledger row in one transaction; `receive_planned_receipt()` performs the planned-to-actual conversion (INV-005) and refuses to convert a receipt twice. Retiring a product from the catalogue is `is_active = false` plus `deactivated_at`/`deactivated_by`.
 - **(New 12/02/26, C1 — planned receipts)** `planned_receipts` holds the receipt schedule (`expected_date`, `expected_quantity`, `status`), and flips to `received` with a recorded `received_quantity` and `received_at` when converted. The shortage ETA ORD-009 asks for is `min(expected_date)` over the planned receipts for an item.
 - **(New 12/02/26, C1 — scoping)** The new inventory tables are global, like `inventory_items`: they describe the supplier's stock pool, not one organization's records. `inventory_movements.order_id` crosses that boundary deliberately, so the API layer scopes it — a member sees only movements with no order, or whose order belongs to the caller's org. `customer_addresses` scopes through its parent `customers` row.
-- **(New 12/02/26, C4 — shipment model)** The shipment module adds the shipping catalogue and the shipment's own structure. `regions` is **global** reference data — geography, like `product_flavors` — while `shipping_methods`, `shipping_vendors` and `shipping_rates` are **org-scoped**: they are one organization's commercial arrangements, so each carries `org_id` and an admin only ever sees their own (DEC-021). A vendor is authorized for a method when their `shipping_type` agrees and a `shipping_rates` row names that vendor, method and region; the rate row is both the authorization record and the price.
-- **(New 12/02/26, C4 — boxes and quantities)** `shipment_boxes` carries the shipping method per box (SHP-003), so one shipment may mix methods and carriers. `shipment_box_items` records the shipped quantity per order line — the data C3 consumes reservations from. Full-versus-partial fulfillment is **derived** from those quantities against `order_items.quantity` rather than stored, so no flag can go stale as more boxes are added (DEC-021).
-- **(New 12/02/26, C4 — frozen destination)** The shipped address is copied onto the shipment, so a later edit to the customer master cannot rewrite where the goods went. GEN-030 goes further and refuses the edit outright once the customer has a shipment: a shipping-address change returns 409, while a billing-address change and every non-address edit stay allowed (DEC-022).
-- **(New 12/02/26, C4 — cost)** A shipping cost is always derived from the maintained rate; a client-supplied cost is ignored, the same rule C3 applies to order totals. `shipment_boxes.shipping_cost` is the rate for that box and `shipments.shipping_cost` is their sum — the figure ORD-014 will bill when a shipped order is modified or cancelled (DEC-021).
-- **(New 12/02/26, C4 — retention)** Shipment status information is retained until 30 days past the **later** of full delivery and receipt of payment (SHP-011). `public.guard_shipment_retention()` is a `BEFORE DELETE` trigger on `shipments`: it refuses the delete with the custom SQLSTATE `ICE01` while the window is open, and when either milestone is missing — the milestone has not occurred, so the row is held. The guard also covers the `orders → shipments` cascade, so tearing down an order cannot erase shipments that are still retained. `payment_received_at` is C4-owned for now; ORD-015 belongs to C3, which will populate it (DEC-021).
 
 #### Database Dictionary
 
@@ -430,15 +422,6 @@ The requirements are organized around the main ICE TRACK workflow and can be all
 | orders | created_by | uuid | on delete set null | ☐ | profiles(id) | ☑ | Profile that entered the order |
 | orders | created_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Record creation time |
 | orders | updated_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Last update, maintained by trigger |
-| orders | requested_shipping_type | text | | ☐ | | ☐ | Requested shipping type shown on the order (ORD-005) |
-| orders | requested_receipt_date | date | | ☐ | | ☐ | Desired receipt date (ORD-005) |
-| orders | expected_ship_date | date | | ☐ | | ☐ | Expected ship date (ORD-005) |
-| orders | subtotal_amount | numeric(12,2) | NOT NULL, default 0, ≥ 0 | ☐ | | ☐ | Server sum of line totals (ORD-006) |
-| orders | shipping_cost | numeric(12,2) | NOT NULL, default 0, ≥ 0 | ☐ | | ☐ | Incurred shipping, the sum of the shipments (ORD-006) |
-| orders | billed_shipping_amount | numeric(12,2) | NOT NULL, default 0, ≥ 0 | ☐ | | ☐ | Shipping already billed (ORD-014) |
-| orders | shipping_adjustment_amount | numeric(12,2) | NOT NULL, default 0 | ☐ | | ☐ | Incurred minus billed; positive = charge due, negative = refund (ORD-014) |
-| orders | total_amount | numeric(12,2) | NOT NULL, default 0, ≥ 0 | ☐ | | ☐ | Subtotal plus shipping (ORD-006) |
-| orders | payment_received_at | timestamptz | | ☐ | | ☐ | Latest payment date, mirrored to the order's shipments (ORD-015) |
 | order_items | id | uuid | NOT NULL, default `gen_random_uuid()` | ☑ | | ☐ | Line-item identifier |
 | order_items | order_id | uuid | NOT NULL, on delete cascade | ☐ | orders(id) | ☑ | Order this line belongs to |
 | order_items | inventory_item_id | uuid | NOT NULL, on delete restrict | ☐ | inventory_items(id) | ☑ | Item ordered |
@@ -447,112 +430,18 @@ The requirements are organized around the main ICE TRACK workflow and can be all
 | order_items | line_total | numeric(12,2) | generated always as `quantity * unit_price` stored | ☐ | | ☐ | Computed line total |
 | order_items | created_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Record creation time |
 | order_items | updated_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Last update, maintained by trigger |
-| inventory_reservations | id | uuid | NOT NULL, default `gen_random_uuid()` | ☑ | | ☐ | Reservation identifier (C3) |
-| inventory_reservations | order_id | uuid | NOT NULL, on delete cascade | ☐ | orders(id) | ☑ | Order holding the reservation |
-| inventory_reservations | order_item_id | uuid | NOT NULL, on delete cascade, unique | ☐ | order_items(id) | ☑ | One reservation per order line |
-| inventory_reservations | inventory_item_id | uuid | NOT NULL, on delete restrict | ☐ | inventory_items(id) | ☑ | Item reserved |
-| inventory_reservations | quantity | integer | NOT NULL, > 0 | ☐ | | ☐ | Quantity reserved at order entry |
-| inventory_reservations | consumed_quantity | integer | NOT NULL, default 0, 0 ≤ consumed ≤ quantity | ☐ | | ☐ | Quantity a shipment has consumed |
-| inventory_reservations | status | reservation_status | NOT NULL, default `active` | ☐ | | ☑ | active / released / consumed |
-| inventory_reservations | released_at | timestamptz | | ☐ | | ☐ | When the reservation was released |
-| inventory_reservations | created_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Record creation time |
-| inventory_reservations | updated_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Last update, maintained by trigger |
-| order_payments | id | uuid | NOT NULL, default `gen_random_uuid()` | ☑ | | ☐ | Payment identifier (C3) |
-| order_payments | order_id | uuid | NOT NULL, on delete cascade | ☐ | orders(id) | ☑ | Order the payment belongs to |
-| order_payments | amount | numeric(12,2) | NOT NULL, ≥ 0 | ☐ | | ☐ | Amount received |
-| order_payments | received_on | date | NOT NULL | ☐ | | ☑ | Date payment was received (ORD-015) |
-| order_payments | notes | text | | ☐ | | ☐ | Payment notes |
-| order_payments | recorded_by | uuid | on delete set null | ☐ | profiles(id) | ☐ | Who recorded it |
-| order_payments | created_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Record creation time |
 | shipments | id | uuid | NOT NULL, default `gen_random_uuid()` | ☑ | | ☐ | Shipment identifier |
 | shipments | org_id | uuid | NOT NULL, on delete restrict | ☐ | organizations(id) | ☑ | Owning organization |
 | shipments | order_id | uuid | NOT NULL, on delete cascade | ☐ | orders(id) | ☑ | Order being shipped |
 | shipments | carrier | text | | ☐ | | ☐ | Shipping carrier name |
-| shipments | tracking_number | text | unique (org_id, tracking_number) | ☐ | | ☑ | Carrier tracking number, unique per organization (C4) |
+| shipments | tracking_number | text | unique | ☐ | | ☑ | Carrier tracking number |
 | shipments | status | shipment_status | NOT NULL, default `pending` | ☐ | | ☑ | Current shipment status |
-| shipments | shipped_at | timestamptz | | ☐ | | ☑ | Time the shipment left |
-| shipments | estimated_delivery_date | date | | ☐ | | ☑ | Estimated delivery date |
+| shipments | shipped_at | timestamptz | | ☐ | | ☐ | Time the shipment left |
+| shipments | estimated_delivery_date | date | | ☐ | | ☐ | Estimated delivery date |
 | shipments | delivered_at | timestamptz | check ≥ shipped_at | ☐ | | ☐ | Actual delivery time |
-| shipments | destination_address_id | uuid | on delete set null | ☐ | customer_addresses(id) | ☑ | Address the shipment went to (C4) |
-| shipments | destination_address_line_1 | text | | ☐ | | ☐ | Frozen destination line 1 (C4) |
-| shipments | destination_address_line_2 | text | | ☐ | | ☐ | Frozen destination line 2 (C4) |
-| shipments | destination_city | text | | ☐ | | ☑ | Frozen destination city (C4) |
-| shipments | destination_state | text | | ☐ | | ☐ | Frozen destination state (C4) |
-| shipments | destination_postal_code | text | | ☐ | | ☐ | Frozen destination postal code (C4) |
-| shipments | destination_region_id | uuid | on delete set null | ☐ | regions(id) | ☑ | Frozen destination region (C4) |
-| shipments | shipping_cost | numeric(12,2) | NOT NULL, default 0, check ≥ 0 | ☐ | | ☐ | Rate-derived shipping charge (C4) |
-| shipments | payment_received_at | timestamptz | | ☐ | | ☐ | Payment milestone for retention (C4; C3 populates it) |
-| shipments | reshipment_of_shipment_id | uuid | on delete set null | ☐ | shipments(id) | ☑ | The shipment this one reships (C4) |
 | shipments | created_by | uuid | on delete set null | ☐ | profiles(id) | ☐ | Profile that created the record |
 | shipments | created_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Record creation time |
 | shipments | updated_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Last update, maintained by trigger |
-| regions | id | uuid | NOT NULL, default `gen_random_uuid()` | ☑ | | ☐ | Region identifier (C4) |
-| regions | name | text | NOT NULL, unique | ☐ | | ☑ | Destination region name |
-| regions | description | text | | ☐ | | ☐ | Region description |
-| regions | sort_order | integer | NOT NULL, default 0 | ☐ | | ☐ | Display order |
-| regions | is_active | boolean | NOT NULL, default true | ☐ | | ☐ | Whether the region is offered |
-| regions | created_by | uuid | on delete set null | ☐ | profiles(id) | ☐ | Profile that created the record |
-| regions | created_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Record creation time |
-| regions | updated_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Last update, maintained by trigger |
-| shipping_methods | id | uuid | NOT NULL, default `gen_random_uuid()` | ☑ | | ☐ | Method identifier (C4) |
-| shipping_methods | org_id | uuid | NOT NULL, on delete restrict | ☐ | organizations(id) | ☑ | Owning organization |
-| shipping_methods | region_id | uuid | NOT NULL, on delete restrict | ☐ | regions(id) | ☑ | Region the method is valid in |
-| shipping_methods | name | text | NOT NULL | ☐ | | ☑ | Method name, unique per org |
-| shipping_methods | shipping_type | text | NOT NULL | ☐ | | ☐ | Type a vendor must match to carry it |
-| shipping_methods | description | text | | ☐ | | ☐ | Method description |
-| shipping_methods | is_active | boolean | NOT NULL, default true | ☐ | | ☐ | Whether the method is offered |
-| shipping_methods | created_by | uuid | on delete set null | ☐ | profiles(id) | ☐ | Profile that created the record |
-| shipping_methods | created_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Record creation time |
-| shipping_methods | updated_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Last update, maintained by trigger |
-| shipping_vendors | id | uuid | NOT NULL, default `gen_random_uuid()` | ☑ | | ☐ | Vendor identifier (C4) |
-| shipping_vendors | org_id | uuid | NOT NULL, on delete restrict | ☐ | organizations(id) | ☑ | Owning organization |
-| shipping_vendors | region_id | uuid | NOT NULL, on delete restrict | ☐ | regions(id) | ☑ | Region the vendor is authorized in |
-| shipping_vendors | name | text | NOT NULL | ☐ | | ☑ | Vendor name, unique per org |
-| shipping_vendors | shipping_type | text | NOT NULL | ☐ | | ☐ | Types the vendor is authorized to carry |
-| shipping_vendors | rating | vendor_rating | NOT NULL, default `ok` | ☐ | | ☐ | Vendor rating: preferred / ok / poor (SHP-006) |
-| shipping_vendors | is_active | boolean | NOT NULL, default true | ☐ | | ☐ | Whether the vendor is authorized |
-| shipping_vendors | created_by | uuid | on delete set null | ☐ | profiles(id) | ☐ | Profile that created the record |
-| shipping_vendors | created_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Record creation time |
-| shipping_vendors | updated_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Last update, maintained by trigger |
-| shipping_rates | id | uuid | NOT NULL, default `gen_random_uuid()` | ☑ | | ☐ | Rate identifier (C4) |
-| shipping_rates | org_id | uuid | NOT NULL, on delete restrict | ☐ | organizations(id) | ☑ | Owning organization |
-| shipping_rates | shipping_vendor_id | uuid | NOT NULL, on delete restrict | ☐ | shipping_vendors(id) | ☑ | Vendor the rate prices |
-| shipping_rates | shipping_method_id | uuid | NOT NULL, on delete restrict | ☐ | shipping_methods(id) | ☑ | Method the rate prices |
-| shipping_rates | region_id | uuid | NOT NULL, on delete restrict | ☐ | regions(id) | ☑ | Region the rate applies to |
-| shipping_rates | rate | numeric(12,2) | NOT NULL, check ≥ 0 | ☐ | | ☐ | The price charged |
-| shipping_rates | effective_from | date | NOT NULL, default current_date | ☐ | | ☑ | When the rate starts to apply |
-| shipping_rates | is_active | boolean | NOT NULL, default true | ☐ | | ☐ | Whether the rate is offered |
-| shipping_rates | created_by | uuid | on delete set null | ☐ | profiles(id) | ☐ | Profile that created the record |
-| shipping_rates | created_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Record creation time |
-| shipping_rates | updated_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Last update, maintained by trigger |
-| shipment_boxes | id | uuid | NOT NULL, default `gen_random_uuid()` | ☑ | | ☐ | Box identifier (C4) |
-| shipment_boxes | shipment_id | uuid | NOT NULL, on delete cascade | ☐ | shipments(id) | ☑ | Shipment the box belongs to |
-| shipment_boxes | box_number | integer | NOT NULL, check > 0 | ☐ | | ☑ | Box number within the shipment |
-| shipment_boxes | shipping_method_id | uuid | NOT NULL, on delete restrict | ☐ | shipping_methods(id) | ☑ | Method this box travels by (SHP-003) |
-| shipment_boxes | shipping_vendor_id | uuid | NOT NULL, on delete restrict | ☐ | shipping_vendors(id) | ☑ | Vendor carrying this box |
-| shipment_boxes | shipping_cost | numeric(12,2) | NOT NULL, default 0, check ≥ 0 | ☐ | | ☐ | Rate-derived charge for this box |
-| shipment_boxes | notes | text | | ☐ | | ☐ | Box notes |
-| shipment_boxes | created_by | uuid | on delete set null | ☐ | profiles(id) | ☐ | Profile that created the record |
-| shipment_boxes | created_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Record creation time |
-| shipment_boxes | updated_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Last update, maintained by trigger |
-| shipment_box_items | id | uuid | NOT NULL, default `gen_random_uuid()` | ☑ | | ☐ | Line identifier (C4) |
-| shipment_box_items | shipment_box_id | uuid | NOT NULL, on delete cascade | ☐ | shipment_boxes(id) | ☑ | Box the line is in |
-| shipment_box_items | order_item_id | uuid | NOT NULL, on delete cascade | ☐ | order_items(id) | ☑ | Order line shipped |
-| shipment_box_items | quantity | integer | NOT NULL, check > 0 | ☐ | | ☐ | Shipped quantity (what C3 consumes reservations from) |
-| shipment_box_items | created_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Record creation time |
-| shipment_box_items | updated_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Last update, maintained by trigger |
-| shipment_loss_damage | id | uuid | NOT NULL, default `gen_random_uuid()` | ☑ | | ☐ | Record identifier (C4) |
-| shipment_loss_damage | shipment_id | uuid | NOT NULL, on delete cascade | ☐ | shipments(id) | ☑ | Shipment the box belonged to |
-| shipment_loss_damage | shipment_box_id | uuid | on delete set null | ☐ | shipment_boxes(id) | ☑ | The affected box |
-| shipment_loss_damage | problem_type | shipment_loss_damage_type | NOT NULL | ☐ | | ☐ | Lost or damaged (SHP-008) |
-| shipment_loss_damage | description | text | NOT NULL | ☐ | | ☐ | What happened |
-| shipment_loss_damage | shipping_vendor_id | uuid | NOT NULL, on delete restrict | ☐ | shipping_vendors(id) | ☑ | Vendor responsible |
-| shipment_loss_damage | cost | numeric(12,2) | NOT NULL, check ≥ 0 | ☐ | | ☐ | Associated cost |
-| shipment_loss_damage | ticket_id | uuid | on delete set null | ☐ | trouble_tickets(id) | ☑ | The trouble ticket this raised (SHP-009) |
-| shipment_loss_damage | reported_by | uuid | on delete set null | ☐ | profiles(id) | ☐ | Who reported it |
-| shipment_loss_damage | reported_at | timestamptz | NOT NULL, default now() | ☐ | | ☑ | When it was reported |
-| shipment_loss_damage | created_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Record creation time |
-| shipment_loss_damage | updated_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Last update, maintained by trigger |
 | shipment_events | id | uuid | NOT NULL, default `gen_random_uuid()` | ☑ | | ☐ | Event identifier |
 | shipment_events | shipment_id | uuid | NOT NULL, on delete cascade | ☐ | shipments(id) | ☑ | Shipment the event belongs to (with occurred_at desc) |
 | shipment_events | status | shipment_status | NOT NULL | ☐ | | ☐ | Status recorded by this event |
@@ -592,7 +481,6 @@ The requirements are organized around the main ICE TRACK workflow and can be all
 | customer_addresses | city | text | | ☐ | | ☐ | City |
 | customer_addresses | state | text | | ☐ | | ☐ | State/province |
 | customer_addresses | postal_code | text | | ☐ | | ☐ | ZIP/postal code |
-| customer_addresses | region_id | uuid | on delete set null | ☐ | regions(id) | ☑ | Destination region, which decides the shipping options (C4) |
 | customer_addresses | created_by | uuid | on delete set null | ☐ | profiles(id) | ☑ | Profile that recorded the address |
 | customer_addresses | created_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Record creation time |
 | customer_addresses | updated_at | timestamptz | NOT NULL, default now() | ☐ | | ☐ | Last update, maintained by trigger |
@@ -688,11 +576,9 @@ The remaining sketches in `ui-sketches/` cover individual pages in the same styl
 
 ### 7.e. Detailed Design
 
-<!-- Add component details, class diagrams, sequence diagrams, algorithms, API contracts, and other implementation-level decisions. -->
-
 #### Backend order logic module (`backend/order_logic.py`)
 
-*(C3 sub-issue #34; added 12/02/26.)* A framework-free module of pure functions: no Flask, no database, no auth, so the C3 routes can call it inside their transactions and the rules can be unit-tested without the DB seam.
+*(New 12/02/26, C3 sub-issue #34.)* A framework-free module of pure functions: no Flask, no database, no auth, so the C3 routes can call it inside their transactions and the rules can be unit-tested without the DB seam.
 
 | Function | Purpose | Requirement(s) |
 |---|---|---|
@@ -704,7 +590,7 @@ The remaining sketches in `ui-sketches/` cover individual pages in the same styl
 | `teardown_order_respecting_retention` | Maps the retention guard's SQLSTATE `ICE01` to `SHIPMENT_RETENTION_HOLD` (409); re-raises anything else | SHP-011 |
 | `build_orders_response_for_shipments` | Builds the read-only `GET /api/orders` shape (items, customer, shipping totals, frozen destinations) without mutating customer addresses | GEN-030 |
 
-Errors use one exception type, `OrderC4IntegrationError(code, message, status_code)`, so routes can translate failures to JSON uniformly. **Update 12/02/26 (C3):** the module is now wired into `app.py` — the order routes call it inside their transactions, and it also carries the C3 rules (`ORDER_LIMITS` / `check_order_limit`, `compute_order_totals`, `plan_reservations`, `derive_order_status`). The shipment route consumes reservations through `_consume_reservations_for_shipment` in `app.py`, which reads the reservation rows rather than the pure helper, so an order created before C3 (no reservation row) can still ship.
+Errors use one exception type, `OrderC4IntegrationError(code, message, status_code)`, so routes can translate failures to JSON uniformly.
 
 #### UI stack — shadcn/ui + Tailwind CSS v4
 
@@ -723,17 +609,10 @@ The frontend uses **Tailwind CSS v4** with **shadcn/ui** components (on Base UI 
 - `pages/Customers.jsx` — org-scoped customer list with debounced server-side search (the DEC-020 syntax is shown inline); the Add button is hidden for members.
 - `pages/CustomerNew.jsx` — admin-only create form (contact, shipping, billing with "same as shipping", notes); validates, POSTs, and redirects to the new detail page.
 - `pages/CustomerDetail.jsx` — loads one customer and shows contact plus both addresses; admin-only inline edit (with validation) and delete (confirm; surfaces the 409 when orders reference the customer). Related orders/tickets stay empty states until C3/C5.
-- `lib/shipments-api.js` — shipment data access (`listShipments`, `getShipment`, `listOrders`, `createShipment`, `updateShipment`, `addShipmentEvent`, `recordLossDamage`) and the three report fetchers, over `apiFetch`, plus the shipment form ↔ payload mapping and the client-side validation.
-- `lib/shipping-catalog-api.js` — the maintained shipping catalogue (`listRegions`, `listMethods`, `listVendors`, `listRates`, `getShippingOptions`) and the admin CRUD calls, over `apiFetch`.
-- `pages/Shipments.jsx` — org-scoped shipment list with the SHP-007 filters (customer glob search, destination city, status, ship-date and expected-delivery ranges); the Add button is hidden for members.
-- `pages/ShipmentNew.jsx` — admin-only create form: pick an order, see its lines, then add boxes with a method, a vendor and the quantities each box carries. The method and vendor lists hold only the options valid for the destination region.
-- `pages/ShipmentDetail.jsx` — the shipment's boxes (per-box method, vendor and cost), the **activity history** over `shipment_events` (NB-004), its lost/damaged records with their ticket links, the reshipment lineage, and the admin actions (status changes, appending an entry, recording a loss/damage).
-- `pages/ShipmentReports.jsx` — the three shipment-status reports as tables (SHP-012/013/014); the print facility lands with C6.
-- `pages/ShippingSettings.jsx` — admin-only maintenance of the regions, methods, vendors and rates.
 
 #### API contract (Flask, `backend/app.py`)
 
-*(Updated 12/01/26 for the local-Postgres migration; updated again 12/01/26 for B1 — RBAC + invitation flow; updated 12/02/26 for C2 — customers and C4 — shipments; updated 12/02/26 for C3 — order entry.)*
+*(Updated 12/01/26 for the local-Postgres migration; updated again 12/01/26 for B1 — RBAC + invitation flow; updated 12/02/26 for C2 — customers.)*
 
 | Endpoint | Request | Success | Errors |
 |---|---|---|---|
@@ -750,32 +629,6 @@ The frontend uses **Tailwind CSS v4** with **shadcn/ui** components (on Base UI 
 | `POST /api/customers` | Bearer + `{name, email?, phone?, status?, notes?, shipping_address, billing_address?}` (admin only) | 201 `{message, data}` — customer + both address rows in one transaction; `org_id`/`created_by` come from the session; billing copies shipping when omitted | 400 missing name / missing shipping line 1 / bad status / bad email · 401 · 403 non-admin · 502/503 |
 | `PUT /api/customers/<id>` | same body as create (admin only) | 200 `{message, data}` — updates the customer and upserts both address rows | 400 · 401 · 403 · 404 unknown or other-org · 502/503 |
 | `DELETE /api/customers/<id>` | Bearer (admin only) | 204 — hard delete; address rows cascade | 401 · 403 · 404 unknown or other-org · 409 orders reference the customer · 502/503 |
-| `GET /api/orders` | Bearer | 200 `{"data":[...]}` — own-org orders with `items[]` (the C4 shipment form's shape), rich `order_items` (flavor/size, fulfillment), customer, dates, totals, payment dates and frozen destinations | 401 · 403 · 500 · 503 |
-| `GET /api/orders/<id>` | Bearer | 200 `{"data":{...}}` — one order with lines, addresses, payments, shipments and the derived status | 401 · 403 · 404 unknown or other-org · 503 |
-| `POST /api/orders` | Bearer + `{customer_id, lines:[{inventory_item_id, quantity}], requested_shipping_type?, requested_receipt_date?, expected_ship_date?, notes?}` (both roles) | 201 `{message, data}` — order, lines and reservations in one transaction; the server prices the lines and ignores a client price/total; the full quantity is reserved atomically (ORD-006/010) | 400 no/invalid lines, an incomplete customer, or a total over the status limit · 401 · 404 unknown customer · 409 insufficient inventory (`shortage[]` with available quantity and expected date) · 502/503 |
-| `PATCH /api/orders/<id>` | Bearer + metadata and/or `lines` (admin only) | 200 `{message, data}` — metadata edits anytime; line edits only before shipment; a post-shipment edit bills the incurred shipping (ORD-014) | 400 limit/validation · 401 · 403 non-admin · 404 · 409 line change after shipment or a cancelled order · 502/503 |
-| `POST /api/orders/<id>/cancel` | Bearer (admin only) | 200 `{message, data}` — releases reservations and restores committed stock; bills incurred shipping if shipped (GEN-031/032, ORD-014) | 401 · 403 non-admin · 404 · 409 already cancelled · 502/503 |
-| `POST /api/orders/<id>/payments` | Bearer + `{received_on, amount, notes?}` (admin only) | 201 `{message, data}` — records the payment and mirrors the latest date to the order and its shipments (ORD-015) | 400 missing/invalid date or a negative amount · 401 · 403 non-admin · 404 · 502/503 |
-| `POST /api/orders/availability` | Bearer + `{lines:[{inventory_item_id, quantity}]}` | 200 `{"data":[{inventory_item_id, requested_quantity, available_quantity, sufficient, expected_date}]}` — read-only stock check (ORD-008/009) | 400 no/invalid lines · 401 · 500 · 503 |
-| `POST /api/orders/shortage-ticket` | Bearer + `{customer_id, lines, description?}` | 201 `{message, data}` — a user-requested trouble ticket when stock is short (ORD-011) | 400 missing customer or lines · 401 · 502/503 |
-| `GET /api/shipments` | Bearer; optional `?customer=&city=&address=&status=&shipped_from=&shipped_to=&expected_from=&expected_to=` | 200 `{"data":[...]}` — own-org shipments with the order, customer, box count and destination; `customer` applies the DEC-020 glob to the customer's name (SHP-007) | 401 · 403 · 500 · 503 |
-| `GET /api/shipments/<id>` | Bearer | 200 `{"data":{...}}` — one own-org shipment with its boxes, activity history and loss/damage records | 401 · 403 · 404 unknown or other-org · 503 |
-| `POST /api/shipments` | Bearer + `{order_id, boxes:[{shipping_method_id, shipping_vendor_id, items:[{order_item_id, quantity}], notes?}], carrier?, tracking_number?, estimated_delivery_date?, reshipment_of_shipment_id?}` (admin only) | 201 `{message, data}` — shipment, boxes and box items in one transaction, plus the first activity-history row; the cost is derived from the rate, never from the client | 400 missing order/box/method/vendor/line, a method and vendor whose types disagree, a method or vendor invalid for the destination region, no maintained rate, or a quantity above what the order line has left · 401 · 403 non-admin · 404 unknown or other-org order · 409 duplicate tracking number · 502/503 |
-| `PUT /api/shipments/<id>` | Bearer + `{status?, tracking_number?, carrier?, estimated_delivery_date?, notes?}` | 200 `{message}` — the status change also appends a shipment event (NB-004) | 400 an invalid status or an invalid transition (the message names the allowed next statuses) · 401 · 403 a member changing anything other than an acknowledgement · 404 unknown or other-org · 409 duplicate tracking number · 502/503 |
-| `POST /api/shipments/<id>/events` | Bearer + `{status?, location?, notes?}` | 201 `{message, data}` — an entry in the activity history | 400 an empty event · 401 · 403 a member posting a status event · 404 unknown or other-org · 502/503 |
-| `POST /api/shipments/<id>/loss-damage` | Bearer + `{problem_type, description, shipping_vendor_id, cost, shipment_box_id?}` (admin only) | 201 `{message, data}` — the loss/damage record and the trouble ticket it raises, in one transaction (SHP-008/009) | 400 an incomplete record · 401 · 403 non-admin · 404 unknown or other-org shipment, or an unknown vendor · 502/503 |
-| `GET /api/shipping/regions` | Bearer | 200 `{"data":[...]}` — the global destination-region list | 401 · 403 · 500 · 503 |
-| `POST/PUT/DELETE /api/shipping/regions` | Bearer (admin only) | 201/200/204 — the maintained region list | 400 a blank name · 401 · 403 · 409 a duplicate name · 502/503 |
-| `GET /api/shipping/methods` | Bearer | 200 `{"data":[...]}` — the organization's shipping methods | 401 · 403 · 500 · 503 |
-| `POST/PUT/DELETE /api/shipping/methods` | Bearer (admin only) | 201/200/204 — the maintained methods | 400 a blank name, type or region · 401 · 403 · 409 a duplicate name · 404 an unknown region · 502/503 |
-| `GET /api/shipping/vendors` | Bearer | 200 `{"data":[...]}` — the organization's shipping vendors | 401 · 403 · 500 · 503 |
-| `POST/PUT/DELETE /api/shipping/vendors` | Bearer (admin only) | 201/200/204 — the maintained vendors | 400 a blank name, type or region, or a rating outside preferred/ok/poor · 401 · 403 · 409 a duplicate name · 404 an unknown region · 502/503 |
-| `GET /api/shipping/rates` | Bearer | 200 `{"data":[...]}` — the organization's shipping rates | 401 · 403 · 500 · 503 |
-| `POST/PUT/DELETE /api/shipping/rates` | Bearer (admin only) | 201/200/204 — the maintained rates | 400 an incomplete rate · 401 · 403 · 409 a duplicate rate · 404 an unknown vendor, method or region · 502/503 |
-| `GET /api/shipping/options` | Bearer; optional `?customer_id=&region_id=` | 200 `{"data":[...],"region_id":...}` — the methods and authorized vendors valid for the destination region; the region comes from the customer's shipping address when `customer_id` is given (SHP-004/005/006) | 401 · 403 · 500 · 503 |
-| `GET /api/reports/shipments/ready-to-ship` | Bearer | 200 `{"data":[...]}` — active orders ready for shipment with no shipment yet (SHP-012) | 401 · 403 · 500 · 503 |
-| `GET /api/reports/shipments/shipped-not-delivered` | Bearer; optional `?shipped_from=&shipped_to=` | 200 `{"data":[...]}` — shipments in `shipped`/`in_transit`/`delayed` that are not delivered (SHP-013) | 401 · 403 · 500 · 503 |
-| `GET /api/reports/shipments/lost-damaged` | Bearer; optional `?from=&to=` | 200 `{"data":[...],"summary":{...}}` — the lost/damaged shipments in the period, with counts and total cost per problem type (SHP-014) | 400 a reversed period · 401 · 403 · 500 · 503 |
 
 Route pattern: validate input → query via the `db` seam → JSON response with explicit status code; failures map to friendly messages (`UniqueViolation` → 409, `psycopg.OperationalError` → 503 "Database is unavailable"). Data endpoints are wrapped in a `login_required` decorator that resolves the Bearer token against the local `sessions` table (expiry + revocation checked locally — no network call), enforces the DEC-004 idle timeout, then loads the caller's profile (role, org, `is_active`) **per request** — a missing profile is denied by default (403), a deactivated account is barred (403), and role changes take effect on the next request with no stale caching. Admin-only endpoints stack `@require_role("admin")` after `@login_required` (403 otherwise, GEN-005); org-scoped queries filter on `g.user["org_id"]`. Browser origins are restricted to the comma-separated `CORS_ORIGINS` allowlist (default: the Vite dev server). Customer search translates the documented glob (`*`/`?`) into a bound `ILIKE` pattern and escapes literal `%`/`_`/`\` (DEC-020); customer writes are admin-only and org-scoped, and a delete that would orphan orders maps the FK violation to 409.
 
@@ -833,7 +686,7 @@ Route pattern: validate input → query via the `db` seam → JSON response with
 Test suite: `backend/tests/` (pytest) — `test_login.py`, `test_signup.py`, `test_inventory.py`, `test_logout.py`, `test_idle_timeout.py`, `test_rbac.py`, `test_invitations.py`, `test_customers.py`, `test_customers_search.py`, `test_c1_schema.py`. Run with `cd backend && source env/bin/activate && python -m pytest tests/ -v`. The database seam is monkeypatched (`fake_db` fixture in `conftest.py` — a SQL-keyword router returning canned rows, with an `auth` fixture factory for admin/member callers), so no `.env` or live database is required. The one exception is `test_c1_schema.py` (added 12/02/26 with ticket C1): it applies the schema migrations against a **real** Postgres and is therefore skipped unless `TEST_DATABASE_URL` points at a throwaway database — the default run is offline and stays green. It is the pytest front end to the same assertions documented as IT-007–IT-012 in §8.e. The frontend has a small vitest suite (`cd frontend && npm test`) covering the pure session helpers with fake timers.
 
 > [!note] Implemented vs. planned
-> **UT-001–UT-011** (health/login) and **UT-033–UT-041** (signup) are implemented and passing as of build `c568b28` — 32 pytest cases (the validation rows are parametrized), executed 10/29/26. **UT-042–UT-047** (data-endpoint authentication, the inventory read, and CORS) are implemented and passing as of build `61f872e` — 45 pytest cases, executed 11/22/26. **Update 12/01/26:** the Supabase→local-Postgres migration rewrote the suite against the new DB seam — **55 pytest cases** now pass offline. Message changes ripple through older rows: 503 is now "Database is unavailable" (UT-010/UT-040/UT-045), the 403 unconfirmed-email case is removed (UT-033 — no email confirmation exists locally), signup no longer has an auto-sign-in fallback (UT-037 — the session is issued in the same transaction), and the session payload drops `refresh_token`. Logout and idle-timeout coverage (UT-012/UT-013/UT-015 territory) is now implemented and passing (`test_logout.py`, `test_idle_timeout.py` — controllable-clock tests), plus frontend vitest coverage for `isExpired`/`isIdle`. **Update 12/01/26 (B1):** **UT-016–UT-023** (role checks and the invitation lifecycle) are now implemented and passing (`test_rbac.py`, `test_invitations.py`) — **71 pytest cases** pass offline. Signup is retired per DEC-003, so `test_signup.py` was rewritten as a 410-retirement test (UT-034–UT-041 are superseded — no account is ever created through that route). **UT-026–UT-032** (customers, orders) were planned for endpoints not built yet — added by Patricia Alfonso in commit `0cf6f9c`, 10/28/26. **Update 12/02/26 (C1):** `test_c1_schema.py` adds the schema-migration check — it applies the baseline migration, the C1 forward migration and the C1 rollback against a real Postgres and runs the SQL assertions in `backend/db/verify/`. It is the one module that is **not** offline: it is skipped unless `TEST_DATABASE_URL` points at a throwaway database, so the default run at that point was **71 passed / 1 skipped**. The same checks are documented as IT-007–IT-012 in §8.e, because they exercise the real schema rather than the mocked seam. **Update 12/02/26 (C2):** **UT-024–UT-029** (customer create/validation/hyphenated names/status/search/404) and **UT-048–UT-052** (member write gate, delete/404/409, database-unavailable 503, glob translation) are now implemented and passing (`test_customers.py`, `test_customers_search.py`); the wildcard syntax is decided in DEC-020 (`*`/`?` glob → ILIKE). The default suite is **105 passed / 1 skipped**, and the customer pages now read/write the live API instead of mock data. **UT-030–UT-032** (orders) were planned for C3 (now implemented, below). **Update 12/02/26 (C4):** **UT-053–UT-071** (shipments, the shipping catalogue, the shipment options, the reports and GEN-030) are now implemented and passing (`test_shipments.py`, `test_shipping_catalog.py`, `test_reports_shipments.py`); the default suite is **218 passed / 2 skipped** — the two skipped modules are the schema checks that need a real Postgres (`test_c1_schema.py` and `test_c4_schema.py`), each skipped unless `TEST_DATABASE_URL` names a throwaway database. ORD-014 (post-shipment modify/cancel billing) and the partial-shipment reservation consumption were **planned for C3** (completed below). **Update 12/02/26 (C3):** the order API is implemented — `POST /api/orders` (server-side totals, atomic reservation, ORD-012 limits, GEN-028 customer gate), `GET /api/orders` and `/api/orders/<id>`, `PATCH`, `cancel`, `payments`, `availability` and `shortage-ticket`; `POST /api/shipments` now consumes reservations for exactly the shipped quantity, and post-shipment modify/cancel bills the incurred shipping (ORD-014). **UT-030–UT-032** and **UT-072–UT-083** are covered by `test_orders.py` and the two shipment-reservation cases in `test_shipments.py` (limits, shortage ETA, cancellation restoration, ORD-014/ORD-015, RBAC, 503, and the pre-C3 unreserved-shipment regression). **UT-084–UT-092** cover the pure helpers in `order_logic.py` (`test_order_logic.py`: line fulfillment, reservation deltas, incurred shipping, ORD-014 billing, payment-date sync, retention and the orders response builder). The default suite is **291 passed / 4 skipped**; the four skips are the real-Postgres schema and concurrency checks.
+> **UT-001–UT-011** (health/login) and **UT-033–UT-041** (signup) are implemented and passing as of build `c568b28` — 32 pytest cases (the validation rows are parametrized), executed 10/29/26. **UT-042–UT-047** (data-endpoint authentication, the inventory read, and CORS) are implemented and passing as of build `61f872e` — 45 pytest cases, executed 11/22/26. **Update 12/01/26:** the Supabase→local-Postgres migration rewrote the suite against the new DB seam — **55 pytest cases** now pass offline. Message changes ripple through older rows: 503 is now "Database is unavailable" (UT-010/UT-040/UT-045), the 403 unconfirmed-email case is removed (UT-033 — no email confirmation exists locally), signup no longer has an auto-sign-in fallback (UT-037 — the session is issued in the same transaction), and the session payload drops `refresh_token`. Logout and idle-timeout coverage (UT-012/UT-013/UT-015 territory) is now implemented and passing (`test_logout.py`, `test_idle_timeout.py` — controllable-clock tests), plus frontend vitest coverage for `isExpired`/`isIdle`. **Update 12/01/26 (B1):** **UT-016–UT-023** (role checks and the invitation lifecycle) are now implemented and passing (`test_rbac.py`, `test_invitations.py`) — **71 pytest cases** pass offline. Signup is retired per DEC-003, so `test_signup.py` was rewritten as a 410-retirement test (UT-034–UT-041 are superseded — no account is ever created through that route). **UT-026–UT-032** (customers, orders) were planned for endpoints not built yet — added by Patricia Alfonso in commit `0cf6f9c`, 10/28/26. **Update 12/02/26 (C1):** `test_c1_schema.py` adds the schema-migration check — it applies the baseline migration, the C1 forward migration and the C1 rollback against a real Postgres and runs the SQL assertions in `backend/db/verify/`. It is the one module that is **not** offline: it is skipped unless `TEST_DATABASE_URL` points at a throwaway database, so the default run at that point was **71 passed / 1 skipped**. The same checks are documented as IT-007–IT-012 in §8.e, because they exercise the real schema rather than the mocked seam. **Update 12/02/26 (C2):** **UT-024–UT-029** (customer create/validation/hyphenated names/status/search/404) and **UT-048–UT-052** (member write gate, delete/404/409, database-unavailable 503, glob translation) are now implemented and passing (`test_customers.py`, `test_customers_search.py`); the wildcard syntax is decided in DEC-020 (`*`/`?` glob → ILIKE). The default suite is **105 passed / 1 skipped**, and the customer pages now read/write the live API instead of mock data. **UT-030–UT-032** (orders) remain planned for C3.
 
 | Test ID | Unit/component | Objective | Setup / data | Procedure | Expected result | Requirement(s) |
 |---|---|---|---|---|---|---|
@@ -871,7 +724,7 @@ Test suite: `backend/tests/` (pytest) — `test_login.py`, `test_signup.py`, `te
 | UT-050 | `DELETE /api/customers/<id>` | Customer referenced by an order cannot be deleted | Mocked foreign-key violation (`orders.customer_id` on delete restrict) | `DELETE /api/customers/<id>` | 409, "Customer has orders and cannot be deleted" | REQ-005, REQ-011 |
 | UT-051 | `GET`/`POST /api/customers` | Database unavailable is reported honestly | Query seam raising `psycopg.OperationalError` | Any customer request | 503, `{"error":"Database is unavailable"}` | REQ-011 |
 | UT-052 | `_build_search_pattern` | Glob translation unit cases | Terms `Sm*`, `O*-Bri`, `S?ith`, `100% Co`, `under_score`, `a\b`, blank | Call the helper directly | `%Sm%`, `%O%-Bri%`, `%S_ith%`, `%100\% Co%`, `%under\_score%`, `%a\\b%`, `None` (case-insensitive contains; literal `%`/`_`/`\` escaped) | REQ-005 |
-| UT-030 | `POST /api/orders` | Order total calculation | Two line items (cost 100.00 and 50.00); shipping is incurred at shipment (DEC-023) | `POST /api/orders` | 201, subtotal = 150.00, total = 150.00; a client-supplied total/price is ignored | REQ-006 |
+| UT-030 | `POST /api/orders` | Order total calculation | Two line items (cost 100.00 and 50.00) plus shipping 10.00 | `POST /api/orders` | 201, total = 160.00 | REQ-006 |
 | UT-031 | `POST /api/orders` | Order requires an existing customer | Body with nonexistent `customer_id` | `POST /api/orders` | 400/404, order not created | REQ-006, REQ-011 |
 | UT-032 | `POST /api/orders` | Reject empty or invalid line items | No line items; quantity 0; negative quantity | `POST /api/orders` for each case | 400 with reason | REQ-006, REQ-011 |
 | UT-033 | `POST /api/login` failure path | Unconfirmed email reported distinctly | Mocked auth raising `AuthApiError` (code `email_not_confirmed`) | `POST /api/login` | 403, `{"error":"Confirm your email before signing in"}` — not masked as invalid credentials | REQ-002, REQ-011 |
@@ -889,16 +742,15 @@ Test suite: `backend/tests/` (pytest) — `test_login.py`, `test_signup.py`, `te
 | UT-045 | `GET /api/inventory` failure path | Supabase not configured | Client factory patched to return `None` (missing `.env`) | `GET /api/inventory` with any bearer token | 503, `{"error":"Supabase is not configured"}` | REQ-011 |
 | UT-046 | Public endpoints | Auth endpoints stay public | No `Authorization` header | `GET /api/health`; `POST /api/login` (empty body); `POST /api/signup` (empty body) | 200 for health; 400 validation errors for login/signup — no 401 | REQ-002, REQ-011 |
 | UT-047 | CORS allowlist | Browser origins outside the allowlist are rejected | Default `CORS_ORIGINS` (Vite dev origin) | `GET /api/health` with an allowed origin and with an unlisted origin | Allowed origin echoed in `Access-Control-Allow-Origin`; unlisted origin gets no header | REQ-011 |
-| UT-084 | `derive_line_fulfillment` | Fulfillment is derived, never stored | Lines of 5 units: none shipped, 2 shipped, 3+2 shipped across two boxes | Call the function | `unshipped` / `partial` / `full`; quantities sum across boxes; remaining is clamped at 0 | REQ-006, REQ-008 |
-| UT-085 | `sync_reservations_on_box_change` | Box changes move committed stock by the exact delta | Ordered 5, committed 5; ship 2; then reduce a box 3 → 1 (committed 2); then an unchanged box | Call the function for each case | Committed 5 → 3 (delta +2); 2 → 4 (delta −2); unchanged → no-op, empty delta map | REQ-007, REQ-008 |
-| UT-086 | `sync_reservations_on_box_change` | Invalid shipments are rejected | Ship 6 of 5; unknown order item; ship 3 with committed 1 | Call the function for each case | `INVALID_SHIPPED_QUANTITY` 422; `INVALID_ORDER_ITEM` 422; `INSUFFICIENT_COMMITTED_STOCK` 409 with committed stock untouched | REQ-007, REQ-008 |
-| UT-087 | `sum_incurred_shipping` | Shipping is summed from rate-derived costs | Shipment cost 40.00 plus a shipment with only box costs 5.10 + 4.90; empty list; 1.005 | Call the function | 50.00; 0.00; 1.01 (half-up rounding) | REQ-008 |
-| UT-088 | `apply_ord_014_post_shipment_billing` | Post-shipment cancel/modify bills incurred shipping | Shipped order, shipment cost 40.00, billed 0 → cancel (client payload says total 0.01); partially shipped, subtotal 200, billed 15 → modify; billed 50, incurred 40 → modify | Call with each action | Cancel: status `cancelled`, billed 40.00, total 40.00; modify: total 240.00, adjustment +25.00; over-billed: adjustment −10.00 (refund); client payload ignored | ORD-014 |
-| UT-089 | `apply_ord_014_post_shipment_billing` | Pre-shipment cancel zeroes charges; bad action rejected | Reserved order, no shipments → cancel; shipped order with action `refund` | Call the function | Status `cancelled`, total/shipping 0.00; `INVALID_ACTION` 400 | ORD-014 |
-| UT-090 | `sync_payment_date_to_shipments` | Payment date reaches every shipment | Date string `2026-12-02`; naive datetime; aware ISO string | Call with two shipments each | Order `payment_date` is `2026-12-02`; each shipment gets `2026-12-02T00:00:00+00:00`; naive datetimes are treated as UTC; aware strings preserved | ORD-015, SHP-011 |
-| UT-091 | `teardown_order_respecting_retention` | The retention guard is honored | Delete succeeds; error with `pgcode` `ICE01`; error whose message contains `ICE01`; unrelated `RuntimeError` | Call with each delete function | Success dict; `SHIPMENT_RETENTION_HOLD` 409 (both ICE01 forms); other error re-raised unchanged | SHP-011 |
-| UT-092 | `build_orders_response_for_shipments` | `GET /api/orders` shape stays compatible with the shipment form | Order with lines, customer, one shipment at 40.00 (and one order with no shipments, stored shipping 7.50) | Call the function | Shipping 40.00, total 240.00, customer/items/destinations shaped as the form expects; no shipments → stored cost 7.50, total 107.50, default status `reserved` | GEN-030, REQ-008 |
-
+| UT-072 | `derive_line_fulfillment` | Fulfillment is derived, never stored | Lines of 5 units: none shipped, 2 shipped, 3+2 shipped across two boxes | Call the function | `unshipped` / `partial` / `full`; quantities sum across boxes; remaining is clamped at 0 | REQ-006, REQ-008 |
+| UT-073 | `sync_reservations_on_box_change` | Box changes move committed stock by the exact delta | Ordered 5, committed 5; ship 2; then reduce a box 3 → 1 (committed 2); then an unchanged box | Call the function for each case | Committed 5 → 3 (delta +2); 2 → 4 (delta −2); unchanged → no-op, empty delta map | REQ-007, REQ-008 |
+| UT-074 | `sync_reservations_on_box_change` | Invalid shipments are rejected | Ship 6 of 5; unknown order item; ship 3 with committed 1 | Call the function for each case | `INVALID_SHIPPED_QUANTITY` 422; `INVALID_ORDER_ITEM` 422; `INSUFFICIENT_COMMITTED_STOCK` 409 with committed stock untouched | REQ-007, REQ-008 |
+| UT-075 | `sum_incurred_shipping` | Shipping is summed from rate-derived costs | Shipment cost 40.00 plus a shipment with only box costs 5.10 + 4.90; empty list; 1.005 | Call the function | 50.00; 0.00; 1.01 (half-up rounding) | REQ-008 |
+| UT-076 | `apply_ord_014_post_shipment_billing` | Post-shipment cancel/modify bills incurred shipping | Shipped order, shipment cost 40.00, billed 0 → cancel (client payload says total 0.01); partially shipped, subtotal 200, billed 15 → modify; billed 50, incurred 40 → modify | Call with each action | Cancel: status `cancelled`, billed 40.00, total 40.00; modify: total 240.00, adjustment +25.00; over-billed: adjustment −10.00 (refund); client payload ignored | ORD-014 |
+| UT-077 | `apply_ord_014_post_shipment_billing` | Pre-shipment cancel zeroes charges; bad action rejected | Reserved order, no shipments → cancel; shipped order with action `refund` | Call the function | Status `cancelled`, total/shipping 0.00; `INVALID_ACTION` 400 | ORD-014 |
+| UT-078 | `sync_payment_date_to_shipments` | Payment date reaches every shipment | Date string `2026-12-02`; naive datetime; aware ISO string | Call with two shipments each | Order `payment_date` is `2026-12-02`; each shipment gets `2026-12-02T00:00:00+00:00`; naive datetimes are treated as UTC; aware strings preserved | ORD-015, SHP-011 |
+| UT-079 | `teardown_order_respecting_retention` | The retention guard is honored | Delete succeeds; error with `pgcode` `ICE01`; error whose message contains `ICE01`; unrelated `RuntimeError` | Call with each delete function | Success dict; `SHIPMENT_RETENTION_HOLD` 409 (both ICE01 forms); other error re-raised unchanged | SHP-011 |
+| UT-080 | `build_orders_response_for_shipments` | `GET /api/orders` shape stays compatible with the shipment form | Order with lines, customer, one shipment at 40.00 (and one order with no shipments, stored shipping 7.50) | Call the function | Shipping 40.00, total 240.00, customer/items/destinations shaped as the form expects; no shipments → stored cost 7.50, total 107.50, default status `reserved` | GEN-030, REQ-008 |
 
 ### 8.c. Unit Test Review Notes *(Optional)*
 
@@ -906,97 +758,64 @@ Test suite: `backend/tests/` (pytest) — `test_login.py`, `test_signup.py`, `te
 
 ### 8.d. Unit Test / Retest Results
 
-Executed 10/29/26 against build `c568b28` with `python -m pytest tests/ -v`: **32 passed** (0.16s). Rows UT-012–UT-032 are not executed — those endpoints are not implemented yet. Re-executed 11/22/26 against build `61f872e`: **45 passed** (0 failed) — the original 32 still pass, plus the new UT-042–UT-047 authentication/CORS cases. Re-executed 12/01/26 after the local-Postgres migration: **55 passed** — the suite was rewritten against the `db` seam (older result rows below reflect the Supabase-era messages and are superseded where noted in §8.b). Re-executed 12/01/26 after B1 (RBAC + invitation flow): **71 passed** (0 failed, ~2s, fully offline) — UT-016–UT-023 now covered by `test_rbac.py` and `test_invitations.py`, plus the signup 410-retirement test and updated login/inventory/logout/idle fixtures for the per-request profile check. Re-executed 12/02/26 after C1 (schema expansion): **71 passed, 1 skipped** (0 failed, ~2s, still fully offline) — no existing case changed, because the migration does not alter any column the current routes read; the one skipped module is `test_c1_schema.py`, which needs a real Postgres and is documented as IT-007–IT-012 in §8.e/§8.g. Run separately with `TEST_DATABASE_URL` set, that module reports **1 passed**. Re-executed 12/02/26 after C4 (shipments): **218 passed, 2 skipped** (0 failed, ~2s, fully offline) — UT-053–UT-071 are now covered by `test_shipments.py`, `test_shipping_catalog.py` and `test_reports_shipments.py`; the second skipped module is the C4 schema check, which needs a real Postgres. The C4 schema was also verified end-to-end against a scratch database by `backend/db/verify/verify_c4_schema.sh`: the migration applies on top of the baseline and C1, the assertions pass, the rollback restores the C1 shape, and the migration re-applies cleanly. The module was exercised against the live database as well — creating a shipment with a box, watching the activity history grow, recording a loss/damage and seeing the linked ticket, the retention trigger refusing a delete inside the window and allowing it after, GEN-030 refusing a shipping-address change, and a member's role limits holding. Re-executed 12/02/26 after C3 (orders): **291 passed, 4 skipped** (0 failed, ~2s offline) — UT-030–UT-032 and the C3 rules are covered by `test_orders.py`, and UT-082/UT-083 (reserved and unreserved shipment consumption) by `test_shipments.py`; the four skipped tests are the real-Postgres checks (`test_c1_schema.py`, `test_c4_schema.py`, and the two cases in `test_c3_concurrency.py`). A live regression check against the demo order confirmed the "Unable to create shipment" defect is fixed: an order with no C3 reservation now ships, on-hand drops by the shipped quantity and a `shipment` ledger row is written; a C3 order's partial shipment still consumes exactly the shipped reservation (committed 3 → 1) and drops on-hand by 2. The C3 schema was verified end-to-end by `backend/db/verify/verify_c3_schema.sh` (migration, assertions, rollback to the C4 shape, re-apply), and `test_c3_concurrency.py` was run with `TEST_DATABASE_URL`: two simultaneous 7-unit reservations against 10 available — exactly one succeeds, leaving 7 committed and 3 available.
+Executed 10/29/26 against build `c568b28` with `python -m pytest tests/ -v`: **32 passed** (0.16s). Rows UT-012–UT-032 are not executed — those endpoints are not implemented yet. Re-executed 11/22/26 against build `61f872e`: **45 passed** (0 failed) — the original 32 still pass, plus the new UT-042–UT-047 authentication/CORS cases. Re-executed 12/01/26 after the local-Postgres migration: **55 passed** — the suite was rewritten against the `db` seam (older result rows below reflect the Supabase-era messages and are superseded where noted in §8.b). Re-executed 12/01/26 after B1 (RBAC + invitation flow): **71 passed** (0 failed, ~2s, fully offline) — UT-016–UT-023 now covered by `test_rbac.py` and `test_invitations.py`, plus the signup 410-retirement test and updated login/inventory/logout/idle fixtures for the per-request profile check. Re-executed 12/02/26 after C1 (schema expansion): **71 passed, 1 skipped** (0 failed, ~2s, still fully offline) — no existing case changed, because the migration does not alter any column the current routes read; the one skipped module is `test_c1_schema.py`, which needs a real Postgres and is documented as IT-007–IT-012 in §8.e/§8.g. Run separately with `TEST_DATABASE_URL` set, that module reports **1 passed**. Re-executed 12/02/26 after C2 (customers): **105 passed, 1 skipped** (0 failed, ~2s, still fully offline) — UT-024–UT-029 are now covered by `test_customers.py` and `test_customers_search.py`, with the extra coverage recorded as UT-048–UT-052 (member write gate, delete/404, delete-with-orders 409, database-unreachable 503, glob translation). The same routes were exercised against the live Postgres in Docker (create a hyphenated customer with distinct addresses → search `Sm*` and `O*-Bri` → validation 400s → detail 404 → update upsert → delete 204 → subsequent 404).
 
-Re-executed 12/02/26 after C2 (customers): **105 passed, 1 skipped** (0 failed, ~2s, still fully offline) — UT-024–UT-029 are now covered by `test_customers.py` and `test_customers_search.py`, with the extra coverage recorded as UT-048–UT-052 (member write gate, delete/404, delete-with-orders 409, database-unreachable 503, glob translation). The same routes were exercised against the live Postgres in Docker (create a hyphenated customer with distinct addresses → search `Sm*` and `O*-Bri` → validation 400s → detail 404 → update upsert → delete 204 → subsequent 404).
-
-| Test ID | Build/version | Execution date | Tester | Actual result | Pass/fail | Defect ID | Retest result |
-|---|---|---|---|---|:---:|---|---|
-| UT-001 | c568b28 | 10/29/26 | Aaron | 200, `{"status":"ok"}` — as expected | Pass | — | — |
-| UT-002 | c568b28 | 10/29/26 | Aaron | 400 for all missing-credential cases — as expected | Pass | — | — |
-| UT-003 | c568b28 | 10/29/26 | Aaron | 400 for all blank-credential cases — as expected | Pass | — | — |
-| UT-004 | c568b28 | 10/29/26 | Aaron | 400 for null credentials, no 500 — as expected | Pass | — | — |
-| UT-005 | c568b28 | 10/29/26 | Aaron | 400 for non-JSON and non-object bodies, no 500 — as expected | Pass | — | — |
-| UT-006 | c568b28 | 10/29/26 | Aaron | 200; auth client received stripped email — as expected | Pass | — | — |
-| UT-007 | c568b28 | 10/29/26 | Aaron | 200 with user and full session block — as expected | Pass | — | — |
-| UT-008 | c568b28 | 10/29/26 | Aaron | 401, `{"error":"Invalid email or password"}` — as expected | Pass | — | — |
-| UT-009 | c568b28 | 10/29/26 | Aaron | 401, invalid-credentials error — as expected | Pass | — | — |
-| UT-010 | c568b28 | 10/29/26 | Aaron | 503, `{"error":"Supabase is not configured"}` — as expected | Pass | — | — |
-| UT-011 | c568b28 | 10/29/26 | Aaron | 502, no stack trace leaked — as expected | Pass | — | — |
-| UT-033 | c568b28 | 10/29/26 | Aaron | 403, unconfirmed-email message — as expected | Pass | — | — |
-| UT-034 | c568b28 | 10/29/26 | Aaron | 400 with specific messages for all 6 invalid payloads — as expected | Pass | — | — |
-| UT-035 | c568b28 | 10/29/26 | Aaron | 400 for JSON array body, no 500 — as expected | Pass | — | — |
-| UT-036 | c568b28 | 10/29/26 | Aaron | 201; `email_confirm: True`, `full_name` in metadata, session returned — as expected | Pass | — | — |
-| UT-037 | c568b28 | 10/29/26 | Aaron | 201 with `session: null` and sign-in fallback message — as expected | Pass | — | — |
-| UT-038 | c568b28 | 10/29/26 | Aaron | 409, duplicate-email message — as expected | Pass | — | — |
-| UT-039 | c568b28 | 10/29/26 | Aaron | 400, weak-password reason — as expected | Pass | — | — |
-| UT-040 | c568b28 | 10/29/26 | Aaron | 503, not-configured message — as expected | Pass | — | — |
-| UT-041 | c568b28 | 10/29/26 | Aaron | 502, `{"error":"Account creation is unavailable"}` — as expected | Pass | — | — |
-| UT-042 | 61f872e | 11/22/26 | Aaron | 401 for all missing/malformed-header cases — as expected | Pass | — | — |
-| UT-043 | 61f872e | 11/22/26 | Aaron | 401, `{"error":"Invalid or expired token"}` — as expected | Pass | — | — |
-| UT-044 | 61f872e | 11/22/26 | Aaron | 200 with the row; query targeted `inventory_items` — as expected | Pass | — | — |
-| UT-045 | 61f872e | 11/22/26 | Aaron | 503, `{"error":"Supabase is not configured"}` — as expected | Pass | — | — |
-| UT-046 | 61f872e | 11/22/26 | Aaron | Health 200; login/signup 400 validation, no 401 — as expected | Pass | — | — |
-| UT-047 | 61f872e | 11/22/26 | Aaron | Allowed origin echoed; unlisted origin gets no `Access-Control-Allow-Origin` — as expected | Pass | — | — |
-| UT-016 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron | Admin passes the `require_role` check (request reaches view validation, 400) — as expected | Pass | — | — |
-| UT-017 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron | Member → `POST /api/invitations` → 403 "You do not have permission to perform this action"; nothing written — as expected | Pass | — | — |
-| UT-018 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron | Missing profile row → 403 "Account is not configured"; unknown role string → 403 (deny-by-default) — as expected | Pass | — | — |
-| UT-019 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron | Admin creates invitation → 201; stored token param is the SHA-256 hash ≠ raw token in `invite_url`; expiry ≈ +7 days; `org_id` forced to the caller's org — as expected | Pass | — | — |
-| UT-020 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron | Member and unauthenticated create → 403/401 respectively — as expected | Pass | — | — |
-| UT-021 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron | Blank email → 400; role outside member/admin → 400; duplicate pending invite → 409 — as expected | Pass | — | — |
-| UT-022 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron | Valid token accept → 201; profile inserted with the invited role + org; invitation marked used in the same transaction — as expected | Pass | — | — |
-| UT-023 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron | Unknown token → 404; used → 410; expired → 410; short password → 400; duplicate email → 409; no account created in any failure case — as expected | Pass | — | — |
-| UT-024 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron | `POST /api/customers` with name, shipping, billing, status `preferred` → 201; both address rows written (kinds shipping/billing); the returned customer carries an id and both nested addresses — as expected | Pass | — | — |
-| UT-025 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron | Missing name → 400 "Name is required"; missing shipping line 1 → 400 "Shipping address line 1 is required"; nothing written — as expected | Pass | — | — |
-| UT-026 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron | "Mary-Jane Smith-Lee" → 201 and stored unchanged in the insert parameters — as expected | Pass | — | — |
-| UT-027 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron | Status `vip` → 400 listing preferred/ok/shaky; nothing written — as expected | Pass | — | — |
-| UT-028 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron | `GET /api/customers?search=Sm*` builds the bound pattern `%Sm%` across name/email/phone; returns Smith-Lee/Smyth, not Jones (and the live run returned Smith-Lee) — as expected | Pass | — | — |
-| UT-029 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron | Unknown customer id → 404 "Customer not found"; a non-UUID id is also mapped to 404 — as expected | Pass | — | — |
-| UT-048 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron | Member POST/PUT/DELETE → 403 "You do not have permission to perform this action" and `transaction_executes == []`; member GET → 200 — as expected | Pass | — | — |
-| UT-049 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron | Delete → 204 with the SQL scoped to `(id, org)`; unknown id → 404 — as expected | Pass | — | — |
-| UT-050 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron | `ForeignKeyViolation` on delete → 409 "Customer has orders and cannot be deleted" — as expected | Pass | — | — |
-| UT-051 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron | `OperationalError` → 503 "Database is unavailable" — as expected | Pass | — | — |
-| UT-052 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron | Glob translation: `Sm*`→`%Sm%`, `O*-Bri`→`%O%-Bri%`, `S?ith`→`%S_ith%`, `100% Co`→`%100\% Co%`, `under_score`→`%under\_score%`, `a\b`→`%a\\b%`, blank→`None` — as expected | Pass | — | — |
-| UT-053 | `GET /api/shipments` | Shipments are queried by customer, city, status and dates | Mocked shipments; `?customer=Har*`, `?city=Seattle`, `?status=in_transit`, `?shipped_from=`, `?shipped_to=`, `?expected_from=`, `?expected_to=` | `GET /api/shipments` with each filter | 200; the DEC-020 glob reaches the customer name as a bound `ILIKE` parameter, and each filter appears in the generated SQL with a bound value (SHP-007) | REQ-008 |
-| UT-054 | `POST /api/shipments` | A shipment is created with boxes and a per-box method | An order with lines; a method and a vendor of the same shipping type; an active rate for the destination region | `POST /api/shipments` | 201; the shipment, its boxes and its box items are written in one transaction, and the first activity-history row is appended (SHP-002/003) | REQ-008 |
-| UT-055 | `POST /api/shipments` | A method or vendor invalid for the destination region is refused | A method and a vendor whose shipping types disagree; a method and vendor in the wrong region; no maintained rate for the region | `POST /api/shipments` for each case | 400 with a message naming the problem; nothing written (SHP-004/005) | REQ-008 |
-| UT-056 | `GET /api/shipping/options` | Shipping options come from the maintained lists, with rates and vendor ratings | Mocked rates whose vendor type matches the method type, in the destination region, effective today | `GET /api/shipping/options?region_id=` | 200; the option carries the method, the vendor, its rating and the rate; the query excludes a type mismatch and a future `effective_from` (SHP-006) | REQ-008 |
-| UT-057 | `POST /api/shipments` | The shipping cost comes from the rate, not from the client | A rate of 42.50; a payload that also sends `shipping_cost: 9999.99` | `POST /api/shipments` | 201; 42.50 reaches the insert and 9999.99 does not (DEC-021) | REQ-011, REQ-008 |
-| UT-058 | `PUT /api/shipments/<id>` | Status transitions and the member's acknowledge-only role | A shipment in each status; a member setting `delivered`/`delayed` and an internal status | `PUT /api/shipments/<id>` for each case | An allowed transition is 200; an invalid one is 400 naming the allowed next statuses; a member setting an internal status is 403 (DEC-022) | REQ-003, REQ-008 |
-| UT-059 | `POST /api/shipments/<id>/events` | Activity history is appended on every change | A shipment and a status change; a member posting a note | `PUT /api/shipments/<id>` and `POST /api/shipments/<id>/events` | The status change writes a shipment event; a member's note is accepted while a member's status event is 403 (NB-004) | REQ-008 |
-| UT-060 | `POST /api/shipments/<id>/loss-damage` | A lost or damaged box stores the problem, the vendor and the cost | A shipment, a vendor and a box | `POST /api/shipments/<id>/loss-damage` | 201; the record carries the problem type, the description, the vendor and the cost (SHP-008) | REQ-008 |
-| UT-061 | `POST /api/shipments/<id>/loss-damage` | A loss/damage record raises a linked trouble ticket | The same shipment and vendor | `POST /api/shipments/<id>/loss-damage` | 201; `shipment_loss_damage` and `trouble_tickets` are both written in one transaction and the ticket id is written back onto the record (SHP-009) | REQ-009 |
-| UT-062 | `POST /api/shipments` | A reshipment is traceable to the original | A payload naming `reshipment_of_shipment_id` for a shipment of the same order | `POST /api/shipments` | 201; the insert records `reshipment_of_shipment_id`, and a reference to a shipment of another order is 400 (SHP-010) | REQ-008 |
-| UT-063 | Retention | A shipment is retained until 30 days past the later of delivery and payment | A shipment with no milestone; one delivered but unpaid; one inside the window; one past it | A direct `DELETE` in each case | Every delete inside the window raises with SQLSTATE `ICE01`; a delete past the later milestone succeeds (SHP-011) | REQ-008 |
-| UT-064 | The three shipment reports | The shipment-status reports return the right rows | Mocked ready-to-ship orders, undelivered shipments and loss/damage records | `GET /api/reports/shipments/{ready-to-ship,shipped-not-delivered,lost-damaged}` | 200 for each; the ready-to-ship report covers `ready_to_ship` orders with no shipment, the shipped-not-delivered report covers undelivered `shipped`/`in_transit`/`delayed` shipments, and the lost/damaged report groups by problem type with a total cost (SHP-012/013/014) | REQ-008 |
-| UT-065 | The shipment reports | Report date validation | A malformed date; a `from` later than `to` | `GET /api/reports/shipments/lost-damaged` for each case | 400 with a message; no report built | REQ-011 |
-| UT-066 | `PUT /api/customers/<id>` | A shipping-address change is refused after a shipment | A customer with a shipment and a changed shipping address | `PUT /api/customers/<id>` | 409, "The shipping address cannot be changed after a shipment has been created"; nothing written (GEN-030) | REQ-005, REQ-008 |
-| UT-067 | `PUT /api/customers/<id>` | The address freeze does not block other edits | A customer with no shipment and a changed shipping address; a customer with a shipment and a changed billing address, name or status | `PUT /api/customers/<id>` for each case | 200 in every case | REQ-005, REQ-008 |
-| UT-068 | `PUT /api/customers/<id>` | The shipping region round-trips | A region sent on create; a region omitted on update | `POST /api/customers` then `PUT /api/customers/<id>` | The region is persisted and returned; an update that omits it leaves the stored region unchanged | REQ-005, REQ-008 |
-| UT-069 | `GET /api/shipping/<collection>` | The catalogue matrix | Both roles reading; a member writing | `GET` and `POST` on each collection | Both roles read; a member's write is 403 and nothing is written | REQ-003, REQ-008 |
-| UT-070 | `GET /api/shipments` | The database-unreachable path | The query seam raising `psycopg.OperationalError` | Any shipment request | 503, `{"error":"Database is unavailable"}` | REQ-011 |
-| UT-071 | `GET /api/orders` | The order list was a read-only enabler; C3 widened it | Mocked orders with their lines | `GET /api/orders` | 200; own-org orders with their lines; C3 adds create/update/reservation/totals (DEC-023) | REQ-006, REQ-008 |
-| UT-072 | `POST /api/orders` | Server-side totals ignore a tampered client price/total | Two lines priced by inventory; a payload that also sends `unit_price`, `subtotal_amount`, `shipping_cost`, `total_amount` | `POST /api/orders` | 201; subtotal/total computed from the inventory prices; the client values never reach the row (ORD-006) | REQ-006 |
-| UT-073 | `POST /api/orders` | Order-size limits by customer status | OK at $3,000.00/$3,000.01; shaky at $500.00/$500.01; preferred above $3,000 | `POST /api/orders` for each case | 201/400; 201/400; 201 (ORD-012) | REQ-006 |
-| UT-074 | `POST /api/orders` | An incomplete customer blocks the order | A nonexistent customer; a customer with no shipping address | `POST /api/orders` for each case | 404; 400 — nothing written (GEN-028) | REQ-006 |
-| UT-075 | `POST /api/orders` | A shortage shows available quantity and expected replenishment | An item with insufficient available stock and a planned receipt | `POST /api/orders` | 409 `{"error":"Insufficient inventory","shortage":[{requested_quantity, available_quantity, expected_date}]}` (ORD-009) | REQ-006, REQ-007 |
-| UT-076 | `POST /api/orders` | A successful order creates a reservation distinct from shipment consumption | Available stock | `POST /api/orders` then inspect the transaction | The conditional `quantity_committed` update runs and an `inventory_reservations` row is written (ORD-010) | REQ-006, REQ-007 |
-| UT-077 | `POST /api/orders/<id>/cancel` | Cancelling an unfinished order releases the reservation | An order with an active reservation and no shipment | `POST /api/orders/<id>/cancel` | 200; the reservation is released and `quantity_committed` decremented; totals zero (GEN-031/032) | REQ-006 |
-| UT-078 | `POST /api/orders/<id>/cancel` | Cancelling after shipment bills incurred shipping | A shipped order with `shipments.shipping_cost` | `POST /api/orders/<id>/cancel` | 200; status cancelled; `shipping_cost`/`total_amount` equal the incurred charge (ORD-014) | REQ-008 |
-| UT-079 | `POST /api/orders/<id>/payments` | A payment date is recorded and mirrored to shipments | An order with a shipment | `POST /api/orders/<id>/payments` | 201; `order_payments` written; `orders.payment_received_at` and `shipments.payment_received_at` set (ORD-015) | REQ-006 |
-| UT-080 | Order RBAC | Members create/read; modify/cancel/payment are admin-only | A member token | `PATCH`, `cancel`, `payments` as a member | 403 and no transaction executes; `POST`/`GET` succeed (DEC-002, DEC-023) | REQ-003, REQ-006 |
-| UT-081 | `POST /api/orders/availability`, `POST /api/orders/shortage-ticket` | Stock check and the user-requested shortage ticket | A line above available; a customer | Both endpoints | availability → 200 with `sufficient=false` and `expected_date`; shortage-ticket → 201 trouble ticket (ORD-008/009/011) | REQ-006, REQ-009 |
-| UT-082 | `POST /api/shipments` | Shipping a reserved order consumes exactly the shipped quantity | An order line with an active reservation; a box shipping part of it | `POST /api/shipments` | 201; `quantity_committed` drops by the shipped quantity, the unshipped balance stays reserved, and `inventory_reservations.consumed_quantity` advances (ORD-010) | REQ-006, REQ-008 |
-| UT-083 | `POST /api/shipments` | A pre-C3 order with no reservation can still ship | An order line with no `inventory_reservations` row | `POST /api/shipments` | 201; the physical stock movement is written through `apply_inventory_movement` and on-hand drops by the shipped quantity (regression: "Unable to create shipment") | REQ-006, REQ-008 |
-| UT-084 | C3 #34 (PR #36) | 12/02/26 | Patricia | `derive_line_fulfillment`: unshipped / partial / full derived correctly; quantities sum across boxes; remaining clamped at 0 — as expected | Pass | — | — |
-| UT-085 | C3 #34 (PR #36) | 12/02/26 | Patricia | `sync_reservations_on_box_change`: committed 5 → 3 (delta +2); 2 → 4 (delta −2); unchanged box → no-op — as expected | Pass | — | — |
-| UT-086 | C3 #34 (PR #36) | 12/02/26 | Patricia | `sync_reservations_on_box_change` errors: 422 INVALID_SHIPPED_QUANTITY, 422 INVALID_ORDER_ITEM, 409 INSUFFICIENT_COMMITTED_STOCK; committed stock untouched — as expected | Pass | — | — |
-| UT-087 | C3 #34 (PR #36) | 12/02/26 | Patricia | `sum_incurred_shipping`: 50.00 from shipment + box fallback; empty → 0.00; 1.005 → 1.01 — as expected | Pass | — | — |
-| UT-088 | C3 #34 (PR #36) | 12/02/26 | Patricia | `apply_ord_014_post_shipment_billing`: cancel → billed 40.00, total 40.00; modify → total 240.00, adjustment +25.00; over-billed → −10.00; client payload ignored — as expected | Pass | — | — |
-| UT-089 | C3 #34 (PR #36) | 12/02/26 | Patricia | `apply_ord_014_post_shipment_billing`: pre-shipment cancel → total/shipping 0.00; action `refund` → INVALID_ACTION 400 — as expected | Pass | — | — |
-| UT-090 | C3 #34 (PR #36) | 12/02/26 | Patricia | `sync_payment_date_to_shipments`: shipments set to `2026-12-02T00:00:00+00:00`; naive datetime treated as UTC; aware string preserved — as expected | Pass | — | — |
-| UT-091 | C3 #34 (PR #36) | 12/02/26 | Patricia | `teardown_order_respecting_retention`: `ICE01` via `pgcode` and via message → 409 SHIPMENT_RETENTION_HOLD; other errors re-raised — as expected | Pass | — | — |
-| UT-092 | C3 #34 (PR #36) | 12/02/26 | Patricia | `build_orders_response_for_shipments`: shipping 40.00 / total 240.00 with shipments; stored 7.50 / 107.50 without; default status `reserved` — as expected | Pass | — | — |
+| Test ID | Build/version | Execution date | Tester    | Actual result | Pass/fail | Defect ID | Retest result |
+|---|---|---|-----------|---|:---:|---|---|
+| UT-001 | c568b28 | 10/29/26 | Aaron     | 200, `{"status":"ok"}` — as expected | Pass | — | — |
+| UT-002 | c568b28 | 10/29/26 | Aaron     | 400 for all missing-credential cases — as expected | Pass | — | — |
+| UT-003 | c568b28 | 10/29/26 | Aaron     | 400 for all blank-credential cases — as expected | Pass | — | — |
+| UT-004 | c568b28 | 10/29/26 | Aaron     | 400 for null credentials, no 500 — as expected | Pass | — | — |
+| UT-005 | c568b28 | 10/29/26 | Aaron     | 400 for non-JSON and non-object bodies, no 500 — as expected | Pass | — | — |
+| UT-006 | c568b28 | 10/29/26 | Aaron     | 200; auth client received stripped email — as expected | Pass | — | — |
+| UT-007 | c568b28 | 10/29/26 | Aaron     | 200 with user and full session block — as expected | Pass | — | — |
+| UT-008 | c568b28 | 10/29/26 | Aaron     | 401, `{"error":"Invalid email or password"}` — as expected | Pass | — | — |
+| UT-009 | c568b28 | 10/29/26 | Aaron     | 401, invalid-credentials error — as expected | Pass | — | — |
+| UT-010 | c568b28 | 10/29/26 | Aaron     | 503, `{"error":"Supabase is not configured"}` — as expected | Pass | — | — |
+| UT-011 | c568b28 | 10/29/26 | Aaron     | 502, no stack trace leaked — as expected | Pass | — | — |
+| UT-033 | c568b28 | 10/29/26 | Aaron     | 403, unconfirmed-email message — as expected | Pass | — | — |
+| UT-034 | c568b28 | 10/29/26 | Aaron     | 400 with specific messages for all 6 invalid payloads — as expected | Pass | — | — |
+| UT-035 | c568b28 | 10/29/26 | Aaron     | 400 for JSON array body, no 500 — as expected | Pass | — | — |
+| UT-036 | c568b28 | 10/29/26 | Aaron     | 201; `email_confirm: True`, `full_name` in metadata, session returned — as expected | Pass | — | — |
+| UT-037 | c568b28 | 10/29/26 | Aaron     | 201 with `session: null` and sign-in fallback message — as expected | Pass | — | — |
+| UT-038 | c568b28 | 10/29/26 | Aaron     | 409, duplicate-email message — as expected | Pass | — | — |
+| UT-039 | c568b28 | 10/29/26 | Aaron     | 400, weak-password reason — as expected | Pass | — | — |
+| UT-040 | c568b28 | 10/29/26 | Aaron     | 503, not-configured message — as expected | Pass | — | — |
+| UT-041 | c568b28 | 10/29/26 | Aaron     | 502, `{"error":"Account creation is unavailable"}` — as expected | Pass | — | — |
+| UT-042 | 61f872e | 11/22/26 | Aaron     | 401 for all missing/malformed-header cases — as expected | Pass | — | — |
+| UT-043 | 61f872e | 11/22/26 | Aaron     | 401, `{"error":"Invalid or expired token"}` — as expected | Pass | — | — |
+| UT-044 | 61f872e | 11/22/26 | Aaron     | 200 with the row; query targeted `inventory_items` — as expected | Pass | — | — |
+| UT-045 | 61f872e | 11/22/26 | Aaron     | 503, `{"error":"Supabase is not configured"}` — as expected | Pass | — | — |
+| UT-046 | 61f872e | 11/22/26 | Aaron     | Health 200; login/signup 400 validation, no 401 — as expected | Pass | — | — |
+| UT-047 | 61f872e | 11/22/26 | Aaron     | Allowed origin echoed; unlisted origin gets no `Access-Control-Allow-Origin` — as expected | Pass | — | — |
+| UT-016 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron     | Admin passes the `require_role` check (request reaches view validation, 400) — as expected | Pass | — | — |
+| UT-017 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron     | Member → `POST /api/invitations` → 403 "You do not have permission to perform this action"; nothing written — as expected | Pass | — | — |
+| UT-018 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron     | Missing profile row → 403 "Account is not configured"; unknown role string → 403 (deny-by-default) — as expected | Pass | — | — |
+| UT-019 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron     | Admin creates invitation → 201; stored token param is the SHA-256 hash ≠ raw token in `invite_url`; expiry ≈ +7 days; `org_id` forced to the caller's org — as expected | Pass | — | — |
+| UT-020 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron     | Member and unauthenticated create → 403/401 respectively — as expected | Pass | — | — |
+| UT-021 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron     | Blank email → 400; role outside member/admin → 400; duplicate pending invite → 409 — as expected | Pass | — | — |
+| UT-022 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron     | Valid token accept → 201; profile inserted with the invited role + org; invitation marked used in the same transaction — as expected | Pass | — | — |
+| UT-023 | B1 (`feature/b1-rbac-orgs`) | 12/01/26 | Aaron     | Unknown token → 404; used → 410; expired → 410; short password → 400; duplicate email → 409; no account created in any failure case — as expected | Pass | — | — |
+| UT-024 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron     | `POST /api/customers` with name, shipping, billing, status `preferred` → 201; both address rows written (kinds shipping/billing); the returned customer carries an id and both nested addresses — as expected | Pass | — | — |
+| UT-025 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron     | Missing name → 400 "Name is required"; missing shipping line 1 → 400 "Shipping address line 1 is required"; nothing written — as expected | Pass | — | — |
+| UT-026 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron     | "Mary-Jane Smith-Lee" → 201 and stored unchanged in the insert parameters — as expected | Pass | — | — |
+| UT-027 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron     | Status `vip` → 400 listing preferred/ok/shaky; nothing written — as expected | Pass | — | — |
+| UT-028 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron     | `GET /api/customers?search=Sm*` builds the bound pattern `%Sm%` across name/email/phone; returns Smith-Lee/Smyth, not Jones (and the live run returned Smith-Lee) — as expected | Pass | — | — |
+| UT-029 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron     | Unknown customer id → 404 "Customer not found"; a non-UUID id is also mapped to 404 — as expected | Pass | — | — |
+| UT-048 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron     | Member POST/PUT/DELETE → 403 "You do not have permission to perform this action" and `transaction_executes == []`; member GET → 200 — as expected | Pass | — | — |
+| UT-049 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron     | Delete → 204 with the SQL scoped to `(id, org)`; unknown id → 404 — as expected | Pass | — | — |
+| UT-050 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron     | `ForeignKeyViolation` on delete → 409 "Customer has orders and cannot be deleted" — as expected | Pass | — | — |
+| UT-051 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron     | `OperationalError` → 503 "Database is unavailable" — as expected | Pass | — | — |
+| UT-052 | C2 (`feature/c2-customers-module`) | 12/02/26 | Aaron     | Glob translation: `Sm*`→`%Sm%`, `O*-Bri`→`%O%-Bri%`, `S?ith`→`%S_ith%`, `100% Co`→`%100\% Co%`, `under_score`→`%under\_score%`, `a\b`→`%a\\b%`, blank→`None` — as expected | Pass | — | — |
+| UT-072 | C3 #34 (`[branch]`) | 12/02/26 | Patricia  | unshipped / partial / full derived correctly; quantities sum across boxes; remaining clamped at 0 — as expected | Pass | — | — |
+| UT-073 | C3 #34 (`[branch]`) | 12/02/26 | Patricia  | Committed 5 → 3 (delta +2); 2 → 4 (delta −2); unchanged box → no-op — as expected | Pass | — | — |
+| UT-074 | C3 #34 (`[branch]`) | 12/02/26 | Patricia  | 422 INVALID_SHIPPED_QUANTITY, 422 INVALID_ORDER_ITEM, 409 INSUFFICIENT_COMMITTED_STOCK; committed stock untouched — as expected | Pass | — | — |
+| UT-075 | C3 #34 (`[branch]`) | 12/02/26 | Patricia  | 50.00 from shipment + box fallback; empty → 0.00; 1.005 → 1.01 — as expected | Pass | — | — |
+| UT-076 | C3 #34 (`[branch]`) | 12/02/26 | Patricia  | Cancel → billed 40.00, total 40.00; modify → total 240.00, adjustment +25.00; over-billed → −10.00; client payload ignored — as expected | Pass | — | — |
+| UT-077 | C3 #34 (`[branch]`) | 12/02/26 | Patricia  | Pre-shipment cancel → total/shipping 0.00; action `refund` → INVALID_ACTION 400 — as expected | Pass | — | — |
+| UT-078 | C3 #34 (`[branch]`) | 12/02/26 | Patricia  | Shipments set to `2026-12-02T00:00:00+00:00`; naive datetime treated as UTC; aware string preserved — as expected | Pass | — | — |
+| UT-079 | C3 #34 (`[branch]`) | 12/02/26 | Patricia  | `ICE01` via `pgcode` and via message → 409 SHIPMENT_RETENTION_HOLD; other errors re-raised — as expected | Pass | — | — |
+| UT-080 | C3 #34 (`[branch]`) | 12/02/26 | Patricia  | Shipping 40.00 / total 240.00 with shipments; stored 7.50 / 107.50 without; default status `reserved` — as expected | Pass | — | — |
 
 ### 8.e. Integration Test Plan
 
@@ -1017,16 +836,7 @@ Unlike the unit tests in 8.b (DB seam mocked, single endpoint in isolation), int
 | IT-011 | SQL ↔ Postgres (schema) | A planned receipt has an expected date and can be converted to actual stock | A planned receipt of 12 units against the same item | harness step 3 | A receipt without an expected date is rejected; conversion flips the status to `received`, records the received quantity and time, adds the stock, and writes a linked receipt movement; a second conversion raises | REQ-007 |
 | IT-012 | SQL migrations ↔ Postgres (schema) | The rollback restores the baseline schema, and the migration re-applies over it | The migrated scratch database | harness steps 4–5 | The rollback drops the five new tables, the five new enums, both functions and every new column, and restores `customers.address_line_1`; the baseline assertions pass; the forward migration re-applies cleanly over the rolled-back database and the assertions pass again | REQ-011 |
 
-| IT-013 | SQL ↔ Postgres (schema) | The C4 forward migration applies cleanly on top of the baseline and C1 | The migrated scratch database | harness step 3 | The seven new tables, the two new enums and the added columns exist; the migration applies with no error | REQ-008 |
-| IT-014 | SQL ↔ Postgres (schema) | A shipment carries boxes, a per-box method and vendor, a destination snapshot and a rate-derived cost | A shipment with one box on an order line | harness step 4 | The box rows carry the method, the vendor and the cost; `shipments.shipping_cost` equals the box cost; the snapshot columns match the address at creation time | REQ-008 |
-| IT-015 | SQL ↔ Postgres (schema) | The catalogue is org-scoped and region-aware | Two organizations, two regions, methods, vendors and rates | harness step 4 | A second organization may keep a method with the same name; the same name twice in one organization is refused; a vendor whose shipping type differs from the method's is not authorized for it | REQ-008 |
-| IT-016 | SQL ↔ Postgres (schema) | A loss/damage record persists a linked trouble ticket | A shipment with a damaged box | harness step 4 | The loss/damage row and the `trouble_tickets` row are both written and linked, and the ticket keeps its generated `ticket_number` | REQ-009 |
-| IT-017 | SQL ↔ Postgres (schema) | Retention holds the shipment until the later of delivery and payment, plus 30 days | A shipment with no milestone; one delivered but unpaid; one 10 days old; one 40 days old | harness step 4 | Every delete inside the window raises with SQLSTATE `ICE01`; a delete 40 days past the later milestone succeeds; the `orders → shipments` cascade is refused the same way while the shipment is held | REQ-008 |
-| IT-018 | SQL ↔ Postgres (schema) | The C4 rollback restores the C1 shape | The migrated scratch database | harness steps 4–5 | The new tables, enums, columns, indexes and the retention trigger are gone; the global tracking-number constraint is back; the C1 objects are untouched; the C1 assertions still pass; the forward migration re-applies cleanly and the assertions pass again | REQ-011 |
-| IT-019 | SQL migrations ↔ Postgres (schema) | The C3 forward migration applies cleanly on top of the baseline, C1 and C4 | Scratch database `ice_track_c3_test` | `bash backend/db/verify/verify_c3_schema.sh` (steps 2–5) | The nine new `orders` columns, `inventory_reservations` and `order_payments` exist; the reservation and payment constraints hold; the rollback restores the C4 shape and the migration re-applies (ORD-010/015) | REQ-006 |
-| IT-020 | Flask API ↔ Postgres (concurrency) | Two simultaneous reservations cannot both consume the same available stock | An item with 10 on hand; two threads reserving 7 each | `test_c3_concurrency.py` with `TEST_DATABASE_URL` | Exactly one reservation succeeds; `quantity_committed` = 7 and `quantity_available` = 3 (ORD-010) | REQ-006, REQ-007 |
-
-**Sequencing:** IT-001 → IT-002 establish the backend against the test instance; IT-003 → IT-004 add the UI layer on top; IT-005 and IT-006 are independent checks that gate the inventory fix (R-005) and API authentication work (R-002) respectively. **IT-007–IT-012** (added 12/02/26 with ticket C1) and **IT-013–IT-020** (C4 and C3) are independent of the rest: they exercise the schema directly against a scratch database in the Compose `db` container and need neither the backend nor the frontend running. IT-020 additionally exercises the reservation predicate under real concurrency.
+**Sequencing:** IT-001 → IT-002 establish the backend against the test instance; IT-003 → IT-004 add the UI layer on top; IT-005 and IT-006 are independent checks that gate the inventory fix (R-005) and API authentication work (R-002) respectively. **IT-007–IT-012** (added 12/02/26 with ticket C1) are independent of the rest: they exercise the schema directly against a scratch database in the Compose `db` container and need neither the backend nor the frontend running.
 
 ### 8.f. Integration Test Review Notes *(Optional)*
 
@@ -1060,20 +870,6 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 | IT-011 | C1 (`feature/c1-schema-expansion`) | 12/02/26 | Aaron | Receipt without `expected_date` rejected with `not_null_violation`; conversion set status `received`, `received_quantity=12`, `received_at`, on-hand 7 → 19, and wrote a linked `receipt` movement; a second conversion raised `check_violation` — as expected | Pass | — | — |
 | IT-012 | C1 (`feature/c1-schema-expansion`) | 12/02/26 | Aaron | Rollback removed the five new tables, the five new enums, both functions and every new column, and restored `customers.address_line_1`; the baseline assertions passed; the forward migration re-applied over the rolled-back database and the assertions passed again — as expected | Pass | — | — |
 
-| IT-013 | C4 (`feature/c4-shipments-module`) | 12/02/26 | Aaron | The C4 migration applied cleanly on top of the baseline and C1; the seven new tables, two new enums and every added column were present — as expected | Pass | — | — |
-| IT-014 | C4 (`feature/c4-shipments-module`) | 12/02/26 | Aaron | The box carried the method, vendor and cost; `shipments.shipping_cost` equalled the box cost; the snapshot matched the address — as expected | Pass | — | — |
-| IT-015 | C4 (`feature/c4-shipments-module`) | 12/02/26 | Aaron | A second organization kept a same-named method; a duplicate name in one organization was refused; a type-mismatched vendor was not authorized — as expected | Pass | — | — |
-| IT-016 | C4 (`feature/c4-shipments-module`) | 12/02/26 | Aaron | The loss/damage row and the trouble ticket were both written and linked, and the ticket kept its generated `ticket_number` — as expected | Pass | — | — |
-| IT-017 | C4 (`feature/c4-shipments-module`) | 12/02/26 | Aaron | Every delete inside the window raised `ICE01`; the delete 40 days past the later milestone succeeded; the order cascade was refused while the shipment was held — as expected | Pass | — | — |
-| IT-018 | C4 (`feature/c4-shipments-module`) | 12/02/26 | Aaron | The rollback removed the new tables, enums, columns, indexes and trigger, restored the global tracking-number constraint, left the C1 objects untouched, passed the C1 assertions, and the migration re-applied cleanly — as expected | Pass | — | — |
-
-**Third execution 12/02/26** for ticket C3, tester Aaron, against the local Compose `db` container: `bash backend/db/verify/verify_c3_schema.sh` applied the baseline, C1, C4 and C3 migrations to `ice_track_c3_test`, ran the assertions, applied the C3 rollback, checked the C4 shape, then re-applied and re-ran the assertions. **IT-019 passed.** `backend/tests/test_c3_concurrency.py` was then run with `TEST_DATABASE_URL` against a throwaway database: two simultaneous 7-unit reservations against 10 available — exactly one succeeded, leaving `quantity_committed = 7` and `quantity_available = 3` — **IT-020 passed (2 tests)**. The migration was applied to the development database and a live walkthrough run: an order of 3 units was created (tampered `total_amount` ignored; subtotal $75.00), a partial shipment of 2 consumed exactly 2 reservations (committed 3 → 1, order derived `partially_shipped`, shipping $42.50, total $117.50), cancelling released the remaining 1 (committed 1 → 0) and billed the incurred $42.50, and a recorded payment synced `payment_received_at` to the order and its shipment.
-
-| Test ID | Build/version | Execution date | Tester | Actual result | Pass/fail | Defect ID | Retest result |
-|---|---|---|---|---|---|---|:---:|---|---|
-| IT-019 | C3 (`17-order-entry-…`) | 12/02/26 | Aaron | The C3 migration applied cleanly on top of the baseline, C1 and C4; the nine new `orders` columns, `inventory_reservations`, `order_payments` and the `reservation_status` enum were present; the reservation/payment constraints held; the rollback restored the C4 shape and the migration re-applied — as expected | Pass | — | — |
-| IT-020 | C3 (`17-order-entry-…`) | 12/02/26 | Aaron | Two concurrent 7-unit reservations against 10 available: exactly one succeeded; `quantity_committed` ended at 7 and `quantity_available` at 3 — as expected | Pass | — | — |
-
 **Two defects the harness caught during development**, both fixed before the ticket was closed: an opening balance written directly to `inventory_items.quantity_on_hand` left the ledger and the counter disagreeing (the opening balance has to be a `receipt` movement), and the deactivation check was written in the direction "inactive implies a deactivation timestamp", which made the rollback-then-re-apply round trip fail.
 
 ---
@@ -1090,10 +886,8 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 | R-003 | Sessions are stored in `localStorage` with **no refresh flow** — once `expires_at` passes, users hit a dead session, and a token in `localStorage` is readable by any injected script (XSS). | Technical | High | Medium | Medium | Implement the refresh-token flow (TODO in `frontend/src/lib/auth.js`) before login/signup are called done; revisit httpOnly cookies as a hardening step before launch. | Aaron | Week 3 | Open (documented in code) |
 | R-004 | Requirements call for administrator-issued invitations (REQ-001, UC-01), but the shipped flow is open self-service signup — requirements and implementation have diverged. | Requirements / Scope | High | Medium | Medium | Either build the invitation flow before auth is declared complete, or get stakeholder sign-off to re-scope REQ-001 as self-service signup for this deliverable. **Update 11/27:** decided — build the invitation flow (option A); open signup is removed. See DEC-003 in `meeting-notes/DECISIONS.md`. | Alex / Aaron | Week 3 | Closed (DEC-003, 2026-11-27) |
 | R-005 | `GET /api/inventory` queries a table named `Inventory`, but the schema defines `inventory_items` — the endpoint returns 500 whenever it is exercised against the real database. | Quality | High (when used) | Low | Low | Rename the query to `inventory_items`; guard the mismatch with tests. **Done 11/22/26 (commit `61f872e`, PR #22):** query renamed and unit tests assert the table name. **Closed 12/01/26:** live read verified against the real database during the B1 end-to-end checks (200 as both admin and member). | Tony | Week 3 | Closed |
-| R-006 | Alex's shipment-tracking branch diverged before the route restructure and shadcn adoption (own navbar, own CSS, old routes) — merging it as-is would create a second navigation and conflict with `AppLayout`/`NAV_ITEMS`. | Technical / Integration | Medium | Medium | Medium | Rebase `Alex---Shipment-Tracking-page` onto current `main`; port the sketch's content into `AppLayout` + shadcn components instead of carrying parallel styles. | Alex / Aaron | Week 3 (before merge) | **Closed 12/02/26 (C4):** the branch was not merged; the shipment page was rebuilt inside the current `AppLayout` shell with the shadcn components and the `NAV_ITEMS` sidebar, so the sketch's content is preserved without its parallel navigation. The branch is now redundant and can be deleted. |
-| R-010 | **C4's two order-dependent acceptance criteria cannot be completed until C3 lands**: a partial shipment consuming order reservations (leaving the rest reserved) and ORD-014 (billing shipping charges already incurred when a shipped order is modified or cancelled). C3 has no order API, no `inventory_reservations` table and no payment-date column. | Requirements / Scope | Medium | High | High | C4 ships the data both need — `shipment_box_items.quantity` (the shipped quantity per order line) and the rate-derived `shipments.shipping_cost` — so C3 only has to add the reservation and billing transactions, without redesigning the shipment model. Until then, the criterion is recorded as **blocked on C3** in the ticket, the notebook and the traceability CSV rather than marked met. | Aaron | Week 4 | Resolved (C3, 12/02/26) — `POST /api/shipments` consumes reservations for the shipped quantity and `PATCH`/`cancel` bill incurred shipping (ORD-014) |
-| R-011 | **The C4 interpretations of the open decisions may need revisiting**: DEC-007 (rates and incurred charges), DEC-009 (payment milestones), DEC-010 (status transitions) and DEC-011 (regions, vendors, rates, per-box methods) were all still open when C4 was built, so DEC-021 and DEC-022 record interim interpretations. | Requirements / Scope | Medium | Medium | Medium | The interpretations are recorded in DEC-021/DEC-022 with the open decisions they stand in for, and each affected ticket (C3, C5, C6) names the one it would revise. Revisit when DEC-007/009/010/011 are decided. | Aaron | Week 5 | Open — pending DEC-007/009/010/011 (issue #29); C3 added DEC-023 as the interim order-lifecycle/reservation/limit interpretation |
-| R-007 | UT-012–UT-032 target endpoints that do not exist yet (logout, auth guards, roles, invitations, customers, orders). Defects could slip through those areas. | Quality | Medium | Medium | Medium | Track implemented vs. planned explicitly (done in §8.b); pair every new endpoint with its planned test rows in the same PR. | Patricia | Week 5 | In progress (C3 orders complete; C5/C6 endpoints remain) |
+| R-006 | Alex's shipment-tracking branch diverged before the route restructure and shadcn adoption (own navbar, own CSS, old routes) — merging it as-is would create a second navigation and conflict with `AppLayout`/`NAV_ITEMS`. | Technical / Integration | Medium | Medium | Medium | Rebase `Alex---Shipment-Tracking-page` onto current `main`; port the sketch's content into `AppLayout` + shadcn components instead of carrying parallel styles. | Alex / Aaron | Week 3 (before merge) | Open |
+| R-007 | The unit test plan (UT-001–UT-041) far exceeds implemented coverage: UT-012–UT-032 target endpoints that do not exist yet (logout, auth guards, roles, invitations, customers, orders). Defects could slip through those areas. | Quality | Medium | Medium | Medium | Track implemented vs. planned explicitly (done in §8.b); pair every new endpoint with its planned test rows in the same PR. | Patricia | Week 5 | In progress (plan tracked) |
 | R-008 | Local and hosted Supabase configurations drifted: `config.toml` disables email confirmations locally, but the hosted project has them on — this already caused the "confirm email" bug during signup testing. | Configuration | Low | Medium | Low | **Closed 12/01/26:** Supabase removed entirely (DEC-005) — self-managed auth has no hosted/local configuration to drift. | Nico | Done | Closed (migration) |
 | R-009 | User accounts created before the admin-API change exist on the hosted project as unconfirmed and cannot log in (observed during live testing 10/29). | Operations | Low | Low | Low | **Closed 12/01/26:** the hosted project is abandoned (DEC-005, local Postgres, fresh schema) — the affected accounts are moot. | Aaron | Done | Closed (migration) |
 
@@ -1130,11 +924,27 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 
 | Requirement ID | Test method | Test level/type | Tools required | Test data required | Planned test case(s) |
 |---|---|---|---|---|---|
-| REQ-001 |  |  |  |  |  |
+| REQ-001 | Admin invites, invitee accepts, invitee logs in; used/expired/unknown tokens rejected | Unit + system | pytest, Docker Compose, Chrome | Seeded admin; unique invitee emails | UT-019–UT-023, ST-001 |
+| REQ-002 | Login, logout, idle timeout, session expiry | Unit + integration + system | pytest, Docker Compose, Chrome | Valid and invalid credentials | UT-001–UT-011, IT-001–IT-004, ST-002 |
+| REQ-003 | Admin vs. member permission matrix; deactivated account barred | Unit + system | pytest, Chrome | One admin and one member in the same org; a second org | UT-016–UT-018, UT-048, ST-003 |
+| REQ-004 | Dashboard and navigation render per role | System (manual) | Chrome | Logged-in admin and member | ST-004 |
+| REQ-005 | Customer create, view, edit, delete, validation, wildcard search | Unit + system | pytest, Chrome | Hyphenated name, `Sm*` search, customer with an order | UT-024–UT-029, UT-048–UT-052, ST-005 |
+| REQ-006 | Order entry, server-side totals, credit limits, cancellation, payment date | Unit (logic only) + system | pytest, Chrome | Customers (preferred/ok/shaky), products, tampered totals | UT-030–UT-032 (planned), UT-072–UT-080, ST-006 |
+| REQ-007 | Inventory check, committed vs. available, planned receipts, movement ledger | Unit + integration + system | pytest, Docker Compose, Chrome | Seeded inventory and planned receipts | UT-044, IT-005, IT-009–IT-011, ST-007 |
+| REQ-008 | Shipments with boxes, vendors, rates, activity history, retention, reports | Unit + integration + system | pytest, Docker Compose, Chrome | Order with lines, shipping catalogue, vendor and rate | UT-053–UT-071, IT-013–IT-018, ST-008 |
+| REQ-009 | Trouble ticket raised from a lost/damaged box | Unit + integration + system | pytest, Docker Compose, Chrome | Shipment with a damaged box | UT-060, UT-061, IT-016, ST-009 |
+| REQ-010 | Administrative metrics and account management | System (manual) | Chrome | Admin account | ST-010 |
+| REQ-011 | Validation, honest error messages, unauthenticated access, CORS | Unit + integration + system | pytest, Chrome, browser dev tools | Blank/null inputs, no token, expired token, unlisted origin | UT-002–UT-006, UT-042–UT-047, IT-006, ST-011 |
+
 
 #### Informal Test-Planning Notes
 
-- 
+- Three layers, cheapest first: offline pytest unit tests (database seam mocked), integration tests against a real local Postgres (Compose `db` service and the schema verification harness in 10.c), then manual system tests in the browser against the full local stack.
+- System tests run against a freshly reset stack, using the README's reset sequence: `docker compose down -v`, `docker compose up -d db`, `docker compose exec backend python db/seed_dev.py` (admin plus the shipping catalogue), then `docker compose exec backend python db/seed_demo_shipment.py` (a demo customer, order and shipment, because order entry is not built yet). A second member is created through the invitation flow, so results are repeatable.
+- Environment per the README: Python 3.11, Node 24, npm 11, Docker Desktop; run the full stack with `docker compose up --build` (frontend `http://localhost:5173`, backend `http://localhost:5000`).
+- Requirements whose features are not built (REQ-006 routes and UI, REQ-009 ticket management, REQ-010) are still planned. Their system tests are expected to fail and are recorded as release blockers, not removed.
+- Severity scale used in 10.d: 1 = blocks a core workflow or exposes data, 2 = major feature wrong with no workaround, 3 = minor or has a workaround, 4 = cosmetic.
+- Known environment quirks: macOS AirPlay claims host port 5000 (use another port); Vite binds IPv6 only, so browser tests use `localhost`, not `127.0.0.1`.
 
 #### Test Plan Review Notes *(Optional)*
 
@@ -1143,6 +953,214 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 |  |  |  |  |  |  |
 
 ### 10.b. Test Procedures
+
+Each case is run on the reset stack described above. Roles: **Admin** = the seeded `admin@dev.local` (default password `dev-admin-123`, overridable through `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`); **Member** = an account invited by that admin.
+
+##### Test Case `ST-001` — Invitation onboarding
+
+| Field | Details |
+|---|---|
+| Description | An admin invites a member, who accepts and logs in |
+| Requirements tested | REQ-001, REQ-003 |
+| Preconditions | Stack running; seeded admin exists; invitee email unused |
+| Inputs / test data | `member1@example.com`, role member, password of 8+ characters |
+| Tools / environment | Chrome, local stack |
+| Expected result | One-time invite link shown; account created with the invited role and org; reusing the link shows "already been used"; a short password is rejected |
+| Pass/fail criteria | All four observations match |
+
+**Procedure:**
+
+1. Log in as Admin, open Invitations, create an invitation for the test email.
+2. Copy the link, open it in a private window, enter name and password, submit.
+3. Confirm the new member lands on the dashboard without the Invitations page.
+4. Open the same link again; confirm the used-invitation error.
+
+##### Test Case `ST-002` — Login, logout, idle timeout
+
+| Field | Details |
+|---|---|
+| Description | Credentials are checked, logout ends the session server-side, idle sessions expire |
+| Requirements tested | REQ-002, REQ-011 |
+| Preconditions | Admin account exists |
+| Inputs / test data | Correct and wrong passwords; idle timeout set low (`SESSION_IDLE_TIMEOUT`) for the test |
+| Tools / environment | Chrome, dev tools network tab |
+| Expected result | Wrong password shows "Invalid email or password"; logout then re-using the old token gets 401; idle past the timeout redirects to `/login` |
+| Pass/fail criteria | All three behaviors observed |
+
+**Procedure:**
+
+1. Log in with a wrong password, then the correct one.
+2. Copy the session token, click Sign out, then call a data endpoint with the old token.
+3. Log in again, stay idle past the timeout, and click a link.
+
+##### Test Case `ST-003` — Role enforcement
+
+| Field | Details |
+|---|---|
+| Description | Members cannot perform admin-only actions; own-organization visibility holds |
+| Requirements tested | REQ-003, REQ-011 |
+| Preconditions | Admin and member in org A; a second org B with a customer |
+| Inputs / test data | Member session; org B customer id |
+| Tools / environment | Chrome, dev tools |
+| Expected result | Member has no Add/Edit/Delete, Invitations or Shipping settings controls; direct admin API calls return 403; org B data is not visible to org A |
+| Pass/fail criteria | Server returns 403/404 even when the UI hides the control |
+
+**Procedure:**
+
+1. Log in as Member and review the sidebar and the Customers page.
+2. Call `POST /api/invitations`, `DELETE /api/customers/<id>` and `POST /api/shipping/regions` with the member token.
+3. Request an org B customer id as an org A user.
+
+##### Test Case `ST-004` — Dashboard and navigation
+
+| Field | Details |
+|---|---|
+| Description | Each role sees the correct navigation and a working dashboard |
+| Requirements tested | REQ-004 |
+| Preconditions | Admin and member accounts |
+| Inputs / test data | None |
+| Tools / environment | Chrome |
+| Expected result | All sidebar links open their pages; admin-only entries show only for Admin; unknown paths redirect to `/` |
+| Pass/fail criteria | No dead links or blank pages |
+
+**Procedure:**
+
+1. Log in as each role and click every sidebar entry.
+2. Visit a nonexistent path.
+
+##### Test Case `ST-005` — Customers: create, search, edit, delete
+
+| Field | Details |
+|---|---|
+| Description | An admin manages customers; search supports wildcards |
+| Requirements tested | REQ-005, REQ-003 |
+| Preconditions | Admin logged in; no customer named "Mary-Jane Smith-Lee" |
+| Inputs / test data | Name `Mary-Jane Smith-Lee`, status preferred, different shipping and billing addresses |
+| Tools / environment | Chrome |
+| Expected result | Customer saved with both addresses; `Mary*` finds it; missing name or shipping line 1 is rejected; deleting a customer that has an order returns the 409 message |
+| Pass/fail criteria | All observations match, with no unhandled errors |
+
+**Procedure:**
+
+1. Add the customer with a Region selected on each address, then confirm the detail page and that the region persists after a reload.
+2. Search `Mary*` and `Sm?th*`.
+3. Submit the form with a blank name.
+4. Delete a customer that has an order (once orders exist) and one that does not.
+
+##### Test Case `ST-006` — Order entry and cancellation
+
+| Field | Details |
+|---|---|
+| Description | An order is entered with server-side totals, credit-limit checks and stock reservation |
+| Requirements tested | REQ-006, REQ-007 |
+| Preconditions | Customers of each status; stock on hand |
+| Inputs / test data | Multi-line order; tampered `total_amount` of 0.01; order above the customer's credit limit |
+| Tools / environment | Chrome, dev tools |
+| Expected result | Total is computed on the server and ignores the tampered value; over-limit order is rejected; cancelling restores reserved stock |
+| Pass/fail criteria | Totals correct to the cent; committed stock returns to its prior value |
+
+**Procedure:**
+
+1. Create an order and compare the stored total to the line sum plus shipping.
+2. Resend with a tampered total.
+3. Create an over-limit order.
+4. Cancel an unshipped order and check inventory.
+
+> Expected to fail on the current build: the `/api/orders` routes and the order UI are not built (issue #17). Record the failure; do not skip the case.
+
+##### Test Case `ST-007` — Inventory availability
+
+| Field | Details |
+|---|---|
+| Description | Available stock is distinct from committed stock; planned receipts convert to stock |
+| Requirements tested | REQ-007 |
+| Preconditions | Item with stock, a reservation and a planned receipt |
+| Inputs / test data | On hand 10, committed 4, planned receipt of 12 |
+| Tools / environment | Chrome, Docker Compose |
+| Expected result | Available = 6; converting the receipt raises on-hand by 12 and writes a ledger row; converting twice is refused |
+| Pass/fail criteria | Counts match the ledger |
+
+**Procedure:**
+
+1. Open the inventory view and read the three quantities.
+2. Convert the planned receipt.
+3. Attempt the conversion again.
+
+##### Test Case `ST-008` — Shipment with boxes, status history and retention
+
+| Field | Details |
+|---|---|
+| Description | An admin ships an order in boxes; cost comes from the maintained rate; history and retention rules hold |
+| Requirements tested | REQ-008, REQ-003 |
+| Preconditions | Demo order and shipment from `seed_demo_shipment.py` (order entry is not built); shipping catalogue seeded by `seed_dev.py` |
+| Inputs / test data | Two boxes with different methods; a client-supplied cost of 9999.99 |
+| Tools / environment | Chrome, dev tools |
+| Expected result | Cost equals the rate, not the client value; each status change appears in the activity history; an invalid transition is rejected with the allowed next statuses; a shipping-address change is refused once a shipment exists; a reshipment points back at the original; deleting inside the 30-day retention window is refused; the catalogue can be maintained and an in-use method cannot be deleted (409) |
+| Pass/fail criteria | All observations match |
+
+**Procedure:**
+
+1. Create the shipment and inspect cost and history.
+2. Change status forward, then try an invalid jump.
+3. Edit the customer's shipping address, then their billing address.
+4. Create a reshipment from a lost shipment and confirm it points back at the original.
+5. Try to delete the shipment inside the retention window.
+6. Open Shipping settings (admin) and add, edit and delete an entry; delete a method that a shipment uses and confirm the 409.
+7. Open each of the three shipment reports; confirm a reversed date range returns a 400.
+
+##### Test Case `ST-009` — Lost or damaged box raises a ticket
+
+| Field | Details |
+|---|---|
+| Description | Recording loss or damage stores the problem and opens a linked trouble ticket |
+| Requirements tested | REQ-009, REQ-008 |
+| Preconditions | Existing shipment with a box |
+| Inputs / test data | Problem type damaged, vendor, cost 25.00 |
+| Tools / environment | Chrome |
+| Expected result | Record saved; a linked ticket exists with a generated ticket number |
+| Pass/fail criteria | Both records present and linked |
+
+**Procedure:**
+
+1. Open the shipment, record the damage.
+2. Open the linked ticket from the shipment page. [FILL: note whether the Trouble Tickets page also lists it; the notebook still shows ticket management as proposed]
+
+##### Test Case `ST-010` — Administrative metrics and account management
+
+| Field | Details |
+|---|---|
+| Description | Admin views metrics and manages accounts and the idle timeout |
+| Requirements tested | REQ-010 |
+| Preconditions | Admin logged in |
+| Inputs / test data | None |
+| Tools / environment | Chrome |
+| Expected result | Metrics and account controls are available to admin only |
+| Pass/fail criteria | Features present and role-restricted |
+
+**Procedure:**
+
+1. Look for admin metrics and account management in the app.
+2. Confirm a member cannot reach them.
+
+> Expected to fail on the current build: REQ-010 is a later increment and not implemented.
+
+##### Test Case `ST-011` — Validation and error handling
+
+| Field | Details |
+|---|---|
+| Description | Bad input and failures produce clear errors, never crashes or leaks |
+| Requirements tested | REQ-011 |
+| Preconditions | Stack running |
+| Inputs / test data | Blank/null fields, non-JSON bodies, no token, expired token, unlisted origin; database container stopped |
+| Tools / environment | Chrome, dev tools, curl |
+| Expected result | 400/401/403 with JSON messages; "Database is unavailable" (503) when Postgres is down; no stack traces; unlisted origins get no CORS header |
+| Pass/fail criteria | No 500 from user input; no internal details exposed |
+
+**Procedure:**
+
+1. Submit blank and malformed input to login and customer forms.
+2. Call a data endpoint with no token and with a revoked token.
+3. Stop the `db` container and reload a data page.
 
 #### Test Case Template
 
@@ -1177,6 +1195,8 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 - **Design:** A shell driver plus two SQL assertion files. The driver creates a throwaway database inside the existing Compose `db` container (`ice_track_c1_test`), applies `backend/db/init/*.sql` in order, runs `c1_assertions.sql`, applies the rollback from `backend/db/down/`, runs `c1_rollback_assertions.sql`, then re-applies the forward migration and re-runs the assertions to prove the round trip. The assertions are plain `DO` blocks that `raise exception` with the acceptance criterion named in the message, so a failure is self-describing and the files also run by hand under `psql` with no framework. The script refuses to drop any database whose name does not match `^ice_track_.*_test$`.
 - **Inputs/outputs:** Input — the SQL files under `backend/db/init/` and `backend/db/down/`, plus the two assertion files under `backend/db/verify/`. Output — a pass/fail line per acceptance criterion and a non-zero exit on the first failure; the scratch database is always dropped on exit.
 - **Implementation environment:** Docker Compose (`postgres:17-alpine`). Every script is piped into the container's `psql` over stdin with `ON_ERROR_STOP=1`, so no host `psql` is needed. The same assertions are reachable from pytest via `backend/tests/test_c1_schema.py`, skipped unless `TEST_DATABASE_URL` points at a throwaway database.
+- **Two harnesses:** `verify_c1_schema.sh` covers the C1 schema expansion (IT-007–IT-012) and `verify_c4_schema.sh` covers the C4 shipment migration (IT-013–IT-018). Run both from the repository root with `docker compose up -d db` running (`bash backend/db/verify/verify_c1_schema.sh`, then `bash backend/db/verify/verify_c4_schema.sh`). The README's "Schema changes and migrations" section documents the same commands.
+
 
 #### Test Tool Design Review / Inspection Notes *(Optional)*
 
@@ -1194,25 +1214,103 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 
 ### 10.d. Test Results Report
 
+#### Build Under Test
+
+- Repository: https://github.com/aacayanan/cookies-n-cream, branch `main` at commit [FILL] (record the hash with `git rev-parse --short HEAD`), tested on [FILL: date].
+- The order-logic unit tests (UT-072–UT-080, `test_order_logic_unit.py`) live on branch `17-order-entry-lines-totals-inventory-reservation-status-limits-payment-dates` and count toward `main` only after that pull request is merged. State which build each result applies to.
+
+#### Summary of Testing Conducted
+
+| Test level | Executed | Passed | Failed | Notes |
+|---|---:|---:|---:|---|
+| Unit (pytest, offline) | [FILL: 218 on `main`; 242 once the order-logic tests are merged] | [FILL] | 0 | Two schema modules skipped (`test_c1_schema.py`, `test_c4_schema.py`) because they need a real Postgres; they pass when run separately |
+| Integration (IT-001–IT-018) | 18 | 16 | 2 | IT-005 and IT-006 failed on 10/29 as predicted (defects D-001, D-002); fixed in `61f872e`, live retest pending |
+| System (ST-001–ST-011) | 11 | [FILL] | [FILL] | Executed by [FILL: independent test team / team member]; ST-006 and ST-010 expected to fail (features not built) |
+
+
 #### Executed Tests and Results
 
 | Test ID | Requirement(s) | Execution date | Tester | Build/version | Result | Defect ID | Notes |
 |---|---|---|---|---|---|---|---|
-| ST-001 |  |  |  |  |  |  |  |
+| ST-001 | REQ-001, REQ-003 | [FILL] | [FILL] | [FILL] | [FILL] | [FILL] |  |
+| ST-002 | REQ-002, REQ-011 | [FILL] | [FILL] | [FILL] | [FILL] | [FILL] |  |
+| ST-003 | REQ-003, REQ-011 | [FILL] | [FILL] | [FILL] | [FILL] | [FILL] |  |
+| ST-004 | REQ-004 | [FILL] | [FILL] | [FILL] | [FILL] | [FILL] |  |
+| ST-005 | REQ-005, REQ-003 | [FILL] | [FILL] | [FILL] | [FILL] | [FILL] |  |
+| ST-006 | REQ-006, REQ-007 | [FILL] | [FILL] | [FILL] | [FILL: expected Fail] | D-006 | Order routes and UI not built (issue #17) |
+| ST-007 | REQ-007 | [FILL] | [FILL] | [FILL] | [FILL] | [FILL] |  |
+| ST-008 | REQ-008, REQ-003 | [FILL] | [FILL] | [FILL] | [FILL] | [FILL] |  |
+| ST-009 | REQ-009, REQ-008 | [FILL] | [FILL] | [FILL] | [FILL] | [FILL] | Ticket creation from loss/damage only |
+| ST-010 | REQ-010 | [FILL] | [FILL] | [FILL] | [FILL: expected Fail] | D-007 | Not implemented (later increment) |
+| ST-011 | REQ-011 | [FILL] | [FILL] | [FILL] | [FILL] | [FILL] |  |
+
+#### Defects Found During Actual Testing
+
+| Defect ID | Found by | Description                                                                                                                        | Severity | Status |
+|---|---|------------------------------------------------------------------------------------------------------------------------------------|---|---|
+| D-001 | IT-005, 10/29/26 | `GET /api/inventory` returned 500: code queried `Inventory`, the table is `inventory_items` (R-005)                                | 3 | Closed 11/22/26 (`61f872e`) |
+| D-002 | IT-006, 10/29/26 | Data endpoint accepted requests with no token (R-002)                                                                              | 1 | Closed 11/22/26 (token auth, `61f872e`); role checks closed 12/01/26 (B1) |
+| D-003 | C1 verification harness, 12/02/26 | Opening balance written directly to `quantity_on_hand` left ledger and counter disagreeing                                         | 2 | Closed 12/02/26 |
+| D-004 | C1 verification harness, 12/02/26 | Deactivation check made the rollback-then-re-apply round trip fail                                                                 | 3 | Closed 12/02/26 |
+| D-005 | Code review, 12/02/26 | `order_logic.py`: no cap on reservation restore, invalid action ignored before shipment, `"paid"` alone treated as shipped (R-012) | 3 | Open |
+| D-006 | `test_order_logic.py` / ST-006, 12/02/26 | `/api/orders` create, modify and cancel routes not implemented; route-level order tests fail (issue #17, R-010)                    | 1 | Open |
+| D-007 | ST-010 | Administrative metrics and account management not implemented (REQ-010)                                                            | 3 | Open (later increment) |
+| [FILL] | ST-xxx | Any new defect found in system testing                                                                                             | [FILL] | [FILL] |
 
 #### Defect Discovery Profile
 
 | Reporting period | New defects | Severity 1 | Severity 2 | Severity 3 | Severity 4 | Cumulative defects |
 |---|---:|---:|---:|---:|---:|---:|
-|  |  |  |  |  |  |  |
-
+| 10/29/26 | 2 | 1 | 0 | 1 | 0 | 2 |
+| 11/01–11/30/26 | 0 | 0 | 0 | 0 | 0 | 2 |
+| 12/01–12/02/26 | 5 | 1 | 1 | 3 | 0 | 7 |
+| [FILL: system test period] | [FILL] | [FILL] | [FILL] | [FILL] | [FILL] | [FILL] 
 #### Defect Closure Profile
 
 | Reporting period | Defects opened | Defects closed | Remaining open | Reopened | Average closure time |
 |---|---:|---:|---:|---:|---:|
-|  |  |  |  |  |  |
-
+| Reporting period | Defects opened | Defects closed | Remaining open | Reopened | Average closure time |
+|---|---:|---:|---:|---:|---|
+| 10/29/26 | 2 | 0 | 2 | 0 | n/a |
+| 11/01–11/30/26 | 0 | 2 (D-001, D-002) | 0 | 0 | 24 days |
+| 12/01–12/02/26 | 5 | 2 (D-003, D-004) | 3 (D-005, D-006, D-007) | 0 | 0 days |
+| [FILL: system test period] | [FILL] | [FILL] | [FILL] | [FILL] | [FILL] 
 ---
+
+### 10.e. Test Findings and Test Team Recommendations
+
+**Overall result:** [FILL: one sentence once system tests are run. Suggested if results match expectations: "Authentication, roles, customers and shipments pass testing; the order workflow is not built, so the system is not ready for release as a complete business application."]
+
+#### Findings
+
+- Authentication, invitations, role-based access, customers and shipments are implemented and pass offline unit tests and the real-database integration checks.
+- Both defects found by the first integration run (a table-name mismatch and unauthenticated data endpoints) were reproduced, fixed and covered by unit tests. A live retest against the database is still owed.
+- The schema verification harness caught two real defects during development, before any user could hit them.
+- The order module (REQ-006) has unit-tested business logic (`order_logic.py`, UT-072–UT-080, pending merge) but the only order route is the read-only `GET /api/orders`, so a user cannot enter, modify or cancel an order. Shipment testing therefore relies on the demo order from `seed_demo_shipment.py`.
+- Inventory is readable, but stock reservation on order entry depends on the missing order routes. Reservation consumption on shipment and ORD-014 shipping billing exist only as tested logic.
+- Trouble tickets exist only as records raised by a shipment loss/damage event; there is no ticket-management feature (REQ-009 partial).
+- Administrative metrics and account management (REQ-010) are not implemented.
+
+#### Priority 1 Defects and Other Release Blockers
+
+| ID | Issue | Why it blocks release |
+|---|---|---|
+| D-006 | No order entry API or UI (REQ-006, issue #17); `GET /api/orders` is read-only, with no create, modify or cancel route | Order entry is the system's central workflow; inventory reservation, shipment consumption and billing all depend on it |
+| R-010 | Reservation consumption and ORD-014 billing not wired into any route | Order totals, shipping charges and committed stock cannot be trusted until they are |
+| [FILL] | Any severity 1 defect found in system test | [FILL] |
+
+Open but not blocking: R-003 (session token kept in `localStorage`, hardening deferred), D-005 (three `order_logic.py` behaviors to decide), D-007 (REQ-010 not built), R-011 (interim rules in DEC-021/DEC-022 standing in for open decisions DEC-007/009/010/011).
+
+#### Recommendation
+
+**[FILL: Do not release / Release with known limitations].** Based on the evidence above, the test team recommends **not releasing the system as complete** until D-006 and R-010 are closed and ST-006 and ST-007 pass on a retest. The authentication, customer and shipment features could be released as a limited first increment only if the stakeholder explicitly accepts that orders cannot be entered.
+
+#### Next Steps (priority order)
+
+1. Build the order routes and UI using `order_logic.py`, wiring reservation consumption and ORD-014 billing.
+2. Retest ST-006 and ST-007, then run the full pytest suite and the schema harnesses.
+3. Retest IT-005 and IT-006 against the live database.
+4. Decide the three open `order_logic.py` behaviors (D-005) and record the decision.
 
 ## 11. Team Timesheets
 
@@ -1252,22 +1350,19 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 | 12/01 | Aaron | 1.4 | Implemented ticket B1 — role-based access control: org-based DEC-002 revision (organizations/invitations tables, org_id tenancy), per-request profile checks in `login_required` with deny-by-default 403s, `require_role` decorator, invitation flow replacing signup (410, hashed single-use tokens, accept endpoint, dev seed), frontend role-aware UI (`/accept-invite`, admin Invitations page, hidden nav), and the RBAC/invitation pytest coverage (71 passing); verified end-to-end in Docker; updated CLAUDE.md, DECISIONS.md, README, and this notebook | 3 | GitHub — PR (B1: feature/b1-rbac-orgs) |
 | 12/02 | Aaron | 1.5 | Implemented ticket C1 — schema expansion: customer status and separate shipping/billing addresses, admin-maintained flavor and container-size reference lists, available-vs-committed stock, the append-only inventory movement ledger with dispositions, and the planned-receipts schedule; established the forward-migration/rollback convention, built the DB-backed migration verification harness, and recorded the model in DEC-018/019 and §7.b | 2 | GitHub PR #31 — `backend/db/init/02_20261202_c1_schema_expansion.sql`, `backend/db/down/`, `backend/db/verify/` |
 | 12/02 | Aaron | 1.5 | Implemented ticket C2 — Customers module end-to-end: org-scoped CRUD API (`/api/customers` list/detail/create/update/delete) with admin-only writes, nested shipping/billing addresses, required-field + status/email validation, and DEC-020 wildcard search (`*`/`?` → bound ILIKE across name/email/phone); wired the existing mock Customers/New/Detail pages to the API with member-safe controls, removed the placeholder data module, added the status help text, and added pytest coverage (UT-024–UT-029; 105 passed offline); recorded DEC-020 and updated this notebook | 5 | GitHub PR #32 — `backend/app.py`, `backend/tests/test_customers*.py`, `frontend/src/lib/customers-api.js`, `frontend/src/pages/Customer*.jsx` |
-| 12/02 | Aaron | 1.5 / 1.6 | Implemented ticket C4 — Shipment tracking (estimated 4–6 h): the schema migration (regions, the org-scoped shipping catalogue, boxes, loss/damage, reshipment, the destination snapshot and the retention trigger) with its rollback and DB-backed verification harness; the org-scoped shipment API with its SHP-007 filters, boxes, activity history, the lost/damage record and its trouble ticket, the shipping options, the three shipment-status reports and the GEN-030 address freeze; the wired shipment pages, the shipment reports and the admin shipping settings; 218 pytest cases pass offline; recorded DEC-021/DEC-022 and updated this notebook; opened issue #34 for the two criteria C3 must complete | 5 | GitHub PR #33 — `backend/db/init/03_20261202_c4_shipments.sql`, `backend/app.py`, `backend/shipment_logic.py`, `frontend/src/pages/Shipment*.jsx` |
-| 12/02 | Aaron | 1.5 | Implemented ticket C3 — Order entry (estimated 3–5 h): the `04` schema migration (order dates, shipping type, server totals, payment columns, `inventory_reservations`, `order_payments`) with its rollback and verification harness; the order API (create with server-side totals and atomic reservation, list/detail, modify, cancel, payments, availability, shortage ticket) with the ORD-012 status limits, GEN-028 customer gate, ORD-014 post-shipment billing and ORD-015 payment sync; the C4 handoff (shipments consume reservations, `GET /api/orders` widened while keeping the shipment form's shape); the wired Orders list/new/detail pages; 291 pytest cases pass offline plus the real-Postgres concurrency test; recorded DEC-023 and updated this notebook | 4 | GitHub PR #36 — `backend/db/init/04_20261202_c3_orders.sql`, `backend/app.py`, `backend/order_logic.py`, `frontend/src/pages/Order*.jsx` |
-| 12/02 | Nico | 1.8 / 1.6 | Completed Ticket #30 — database schema documentation and ER diagrams. Completed Ticket #19 (C5) — trouble ticket management, database migrations, ticket lifecycle, search and filtering, recommended actions, cross-module integration, and manual acceptance testing. | 6 | [Issue #30](https://github.com/aacayanan/cookies-n-cream/issues/30), [Issue #19](https://github.com/aacayanan/cookies-n-cream/issues/19) |
-| **Total** | | | | **63** | |
+| **Total** | | | | **48** | |
 
 ## Hours by Team Member
 
 | Team member | Current period | Cumulative hours |
-|---|---:|---:|
-| Aaron Cayanan | 29 | 33 |
-| Marcos Munez | 7 | 8 |
-| Patricia Alfonso | 4 | 7 |
-| Matthew Guiao | 0 | 1 |
-| Alex Ivaniuk | 3 | 4 |
-| Nicolas Reyasbautista | 7 | 10 |
-| **Total** | **50** | **63** |
+|---|---------------:|-----------------:|
+| Aaron Cayanan |             20 |               24 |
+| Marcos Munez |              7 |                8 |
+| Patricia Alfonso |              9 |               16 |
+| Matthew Guiao |              0 |                1 |
+| Alex Ivaniuk |              3 |                4 |
+| Nicolas Reyasbautista |              1 |                4 |
+| **Total** |         **35** |           **48** |
 
 
 ---
@@ -1293,7 +1388,7 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 ---
 
 ## Appendix / Supporting Artifacts
- 
+
 - [[Requirements Traceability Matrix]]
 - [[Project Schedule]]
 - [[Risk Register]]
