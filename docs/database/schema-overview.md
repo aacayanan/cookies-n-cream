@@ -670,3 +670,29 @@ To reconstruct the baseline dictionary from section 2, omit the five new tables 
 
 Only the first five enums in section 3 exist in the baseline. The two inventory write functions and new table triggers are absent. See [baseline customer and inventory definitions](https://github.com/aacayanan/cookies-n-cream/blob/081649b/backend/db/init/01_schema.sql#L100-L130) and [expansion SQL](https://github.com/aacayanan/cookies-n-cream/blob/081649b/backend/db/init/02_20261202_c1_schema_expansion.sql).
 
+## 6. C5 trouble ticket migration
+
+[Migration 05](../../backend/db/init/05_20261202_c5_trouble_tickets.sql) extends
+the baseline ticket lifecycle and adds the following relationships. It retains
+the existing `ticket_status` enum. The API uses `open`, `in_progress`, and
+`closed`, treating legacy `resolved` as Closed on reads and queries.
+
+```mermaid
+erDiagram
+    organizations ||..o{ ticket_typical_problems : org_id
+    ticket_typical_problems ||..o{ ticket_recommended_actions : problem_id
+    ticket_typical_problems |o..o{ trouble_tickets : typical_problem_id
+    customers |o..o{ trouble_tickets : customer_id
+    inventory_movements |o..o| trouble_tickets : inventory_movement_id
+```
+
+| Table | Added columns and constraints |
+| --- | --- |
+| `trouble_tickets` | `reporter_kind` is required text (`internal` by default or `customer`). `reporter_name` is nullable nonblank text and is required for customer reports. `problem_type` is required nonblank text, default `General`. `reported_on` is a required date, default current UTC date. `detected_on` (date), `resolution` (text), and `shortage_lines` (JSONB) are nullable. `source_module` is required text (`manual` by default, `order_entry`, `inventory`, or `shipment_tracking`). The nullable UUID FKs `customer_id`, `typical_problem_id`, and `inventory_movement_id` all use `ON DELETE SET NULL`. `inventory_movement_id` is unique. |
+| `ticket_typical_problems` | Generated UUID PK `id`. Required UUID `org_id` references `organizations.id` with `ON DELETE CASCADE`. Required nonblank text `name` is unique per organization. |
+| `ticket_recommended_actions` | Generated UUID PK `id`. Required UUID `problem_id` references `ticket_typical_problems.id` with `ON DELETE CASCADE`. Required nonblank text `action` is unique per problem. |
+
+`inventory_removal_opens_ticket` inserts a ticket after a negative inventory
+adjustment with a `defective` or `spoilage` disposition. It uses the actor's
+organization because the inventory ledger is global. The insert shares the
+inventory transaction. [Trigger and function](../../backend/db/init/05_20261202_c5_trouble_tickets.sql#L53-L100)

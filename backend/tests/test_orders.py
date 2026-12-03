@@ -436,6 +436,7 @@ def test_availability_reports_shortage_and_eta(client, auth, fake_db):
 
 def test_user_can_request_a_shortage_ticket(client, auth, fake_db):
     headers = auth(role="member")
+    fake_db["inventory_rows"] = [{"id": "inv-1", "name": "Vanilla carton", "quantity_available": 4}]
 
     response = client.post(
         "/api/orders/shortage-ticket",
