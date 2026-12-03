@@ -1,17 +1,10 @@
 import { useState } from "react";
-import { Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { isSessionActive, setSession } from "@/lib/auth";
+import loginImage from "@/assets/ice-creams.jpeg";
 
 const IDLE_REASON_MESSAGES = {
   expired: "Your session expired. Please sign in again.",
@@ -87,17 +80,58 @@ function Login() {
   }
 
   return (
-    <main className="flex min-h-svh items-center justify-center bg-background p-4">
-      <Card className="w-full max-w-sm">
-        <CardHeader>
-          <CardTitle className="text-xl">Cookies-n-Cream</CardTitle>
-          <CardDescription>
-            Sign in to access order and inventory management.
-          </CardDescription>
-        </CardHeader>
+    <main className="grid min-h-svh grid-rows-[auto_1fr] bg-background lg:grid-cols-2 lg:grid-rows-1">
+      {/* Small screens: the artwork becomes a banner above the form. */}
+      <div className="overflow-hidden border-b border-border lg:hidden">
+        <img
+          src={loginImage}
+          alt="Four pints of ice cream in matcha, strawberry swirl, galaxy and chocolate flavors"
+          className="h-40 w-full object-cover object-center sm:h-52"
+        />
+      </div>
 
-        <form onSubmit={handleSubmit}>
-          <CardContent className="flex flex-col gap-4">
+      {/* Large screens: brand artwork on the left. */}
+      <aside className="hidden flex-col border-r border-border lg:flex">
+        <div className="flex h-20 items-center px-10">
+          <Link to="/" className="text-base font-semibold tracking-tight">
+            ICE TRACK
+          </Link>
+        </div>
+
+        <div className="flex flex-1 items-center justify-center px-8">
+          <img
+            src={loginImage}
+            alt="Four pints of ice cream in matcha, strawberry swirl, galaxy and chocolate flavors"
+            className="w-full max-w-2xl select-none"
+            draggable="false"
+          />
+        </div>
+
+        <div className="flex h-20 items-center border-t border-border px-10">
+          <p className="text-sm text-muted-foreground">
+            Business management for customers, orders, inventory and shipments.
+          </p>
+        </div>
+      </aside>
+
+      {/* Sign-in form. */}
+      <section className="flex flex-col justify-center px-6 py-10 sm:px-10 sm:py-14">
+        <div className="mx-auto w-full max-w-sm">
+          <Link
+            to="/"
+            className="mb-10 inline-flex text-base font-semibold tracking-tight lg:hidden"
+          >
+            ICE TRACK
+          </Link>
+
+          <h1 className="text-2xl font-semibold tracking-tight">
+            Welcome back
+          </h1>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Sign in to access order and inventory management.
+          </p>
+
+          <form onSubmit={handleSubmit} className="mt-8 flex flex-col gap-5">
             <div className="flex flex-col gap-2">
               <Label htmlFor="email">Email address</Label>
               <Input
@@ -107,6 +141,7 @@ function Login() {
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
                 autoComplete="email"
+                className="h-9"
                 required
               />
             </div>
@@ -116,7 +151,7 @@ function Login() {
                 <Label htmlFor="password">Password</Label>
                 <a
                   href="#forgot-password"
-                  className="text-sm text-muted-foreground underline-offset-4 hover:underline"
+                  className="text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
                 >
                   Forgot password?
                 </a>
@@ -128,15 +163,13 @@ function Login() {
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
                 autoComplete="current-password"
+                className="h-9"
                 required
               />
             </div>
 
             <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                className="size-4 accent-primary"
-              />
+              <input type="checkbox" className="size-4 accent-primary" />
               Remember me
             </label>
 
@@ -152,19 +185,22 @@ function Login() {
                 {message || reason}
               </p>
             )}
-          </CardContent>
 
-          <CardFooter className="mt-6 flex-col gap-4">
-            <Button type="submit" className="w-full" disabled={isSubmitting}>
+            <Button
+              type="submit"
+              size="lg"
+              className="mt-1 w-full"
+              disabled={isSubmitting}
+            >
               {isSubmitting ? "Signing in..." : "Sign in"}
             </Button>
 
-            <p className="text-sm text-muted-foreground">
+            <p className="text-center text-sm text-muted-foreground">
               Accounts are created by invitation.
             </p>
-          </CardFooter>
-        </form>
-      </Card>
+          </form>
+        </div>
+      </section>
     </main>
   );
 }
