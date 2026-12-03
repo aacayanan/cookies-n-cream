@@ -83,6 +83,7 @@ function OrderNew() {
   const [availability, setAvailability] = useState([]);
   const [checking, setChecking] = useState(false);
   const [ticket, setTicket] = useState(null);
+  const [requestingTicket, setRequestingTicket] = useState(false);
 
   useEffect(() => {
     let ignore = false;
@@ -161,6 +162,7 @@ function OrderNew() {
 
   function update(field) {
     return (event) => {
+      if (field === "customer_id") setTicket(null);
       const value = event.target.value;
       setForm((prev) => ({ ...prev, [field]: value }));
       setErrors((prev) => (prev[field] ? { ...prev, [field]: undefined } : prev));
@@ -169,6 +171,7 @@ function OrderNew() {
 
   function updateLine(index, field) {
     return (event) => {
+      setTicket(null);
       const value = event.target.value;
       setForm((prev) => ({
         ...prev,
@@ -183,6 +186,7 @@ function OrderNew() {
   }
 
   function addLine() {
+    setTicket(null);
     setForm((prev) => ({
       ...prev,
       lines: [...prev.lines, { inventory_item_id: "", quantity: 1 }],
@@ -190,6 +194,7 @@ function OrderNew() {
   }
 
   function removeLine(index) {
+    setTicket(null);
     setForm((prev) => ({
       ...prev,
       lines: prev.lines.filter((_line, i) => i !== index),
@@ -224,25 +229,19 @@ function OrderNew() {
 
   async function handleTicket() {
     setMessage("");
+    setRequestingTicket(true);
     try {
       const created = await requestShortageTicket({
         customer_id: form.customer_id,
         lines: form.lines,
-        description: shortages
-          .map(
-            (line) =>
-              `${line.requested_quantity} requested, ${line.available_quantity} available` +
-              (line.expected_date
-                ? ` (next stock ${line.expected_date})`
-                : ""),
-          )
-          .join("; "),
       });
       setTicket(created);
     } catch (error) {
       setMessage(
         error instanceof Error ? error.message : "Unable to create the ticket",
       );
+    } finally {
+      setRequestingTicket(false);
     }
   }
 
@@ -508,12 +507,13 @@ function OrderNew() {
                   size="sm"
                   className="mt-3"
                   onClick={handleTicket}
+                  disabled={requestingTicket || Boolean(ticket)}
                 >
-                  Request a trouble ticket
+                  {requestingTicket ? "Requesting…" : "Request a trouble ticket"}
                 </Button>
                 {ticket && (
                   <p className="mt-2 text-xs" role="status">
-                    Ticket #{ticket.ticket_number} created.
+                    <Link className="font-medium underline" to={`/trouble-tickets?ticket=${ticket.id}`}>View ticket #{ticket.ticket_number}</Link>
                   </p>
                 )}
               </div>

@@ -1254,7 +1254,8 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 | 12/02 | Aaron | 1.5 | Implemented ticket C2 — Customers module end-to-end: org-scoped CRUD API (`/api/customers` list/detail/create/update/delete) with admin-only writes, nested shipping/billing addresses, required-field + status/email validation, and DEC-020 wildcard search (`*`/`?` → bound ILIKE across name/email/phone); wired the existing mock Customers/New/Detail pages to the API with member-safe controls, removed the placeholder data module, added the status help text, and added pytest coverage (UT-024–UT-029; 105 passed offline); recorded DEC-020 and updated this notebook | 5 | GitHub PR #32 — `backend/app.py`, `backend/tests/test_customers*.py`, `frontend/src/lib/customers-api.js`, `frontend/src/pages/Customer*.jsx` |
 | 12/02 | Aaron | 1.5 / 1.6 | Implemented ticket C4 — Shipment tracking (estimated 4–6 h): the schema migration (regions, the org-scoped shipping catalogue, boxes, loss/damage, reshipment, the destination snapshot and the retention trigger) with its rollback and DB-backed verification harness; the org-scoped shipment API with its SHP-007 filters, boxes, activity history, the lost/damage record and its trouble ticket, the shipping options, the three shipment-status reports and the GEN-030 address freeze; the wired shipment pages, the shipment reports and the admin shipping settings; 218 pytest cases pass offline; recorded DEC-021/DEC-022 and updated this notebook; opened issue #34 for the two criteria C3 must complete | 5 | GitHub PR #33 — `backend/db/init/03_20261202_c4_shipments.sql`, `backend/app.py`, `backend/shipment_logic.py`, `frontend/src/pages/Shipment*.jsx` |
 | 12/02 | Aaron | 1.5 | Implemented ticket C3 — Order entry (estimated 3–5 h): the `04` schema migration (order dates, shipping type, server totals, payment columns, `inventory_reservations`, `order_payments`) with its rollback and verification harness; the order API (create with server-side totals and atomic reservation, list/detail, modify, cancel, payments, availability, shortage ticket) with the ORD-012 status limits, GEN-028 customer gate, ORD-014 post-shipment billing and ORD-015 payment sync; the C4 handoff (shipments consume reservations, `GET /api/orders` widened while keeping the shipment form's shape); the wired Orders list/new/detail pages; 291 pytest cases pass offline plus the real-Postgres concurrency test; recorded DEC-023 and updated this notebook | 4 | GitHub PR #36 — `backend/db/init/04_20261202_c3_orders.sql`, `backend/app.py`, `backend/order_logic.py`, `frontend/src/pages/Order*.jsx` |
-| **Total** | | | | **57** | |
+| 12/02 | Nico | 1.8 / 1.6 | Completed Ticket #30 — database schema documentation and ER diagrams. Completed Ticket #19 (C5) — trouble ticket management, database migrations, ticket lifecycle, search and filtering, recommended actions, cross-module integration, and manual acceptance testing. | 6 | [Issue #30](https://github.com/aacayanan/cookies-n-cream/issues/30), [Issue #19](https://github.com/aacayanan/cookies-n-cream/issues/19) |
+| **Total** | | | | **63** | |
 
 ## Hours by Team Member
 
@@ -1265,8 +1266,8 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 | Patricia Alfonso | 4 | 7 |
 | Matthew Guiao | 0 | 1 |
 | Alex Ivaniuk | 3 | 4 |
-| Nicolas Reyasbautista | 1 | 4 |
-| **Total** | **44** | **57** |
+| Nicolas Reyasbautista | 7 | 10 |
+| **Total** | **50** | **63** |
 
 
 ---
@@ -1292,7 +1293,7 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 ---
 
 ## Appendix / Supporting Artifacts
-
+ 
 - [[Requirements Traceability Matrix]]
 - [[Project Schedule]]
 - [[Risk Register]]

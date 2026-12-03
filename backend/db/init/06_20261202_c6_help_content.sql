@@ -2,8 +2,8 @@
 --
 -- Ticket: #20 (C6 — Reports, print/preview, export, contextual help, ...)
 --
--- Applies on top of 04_20261202_c3_orders.sql. Rollback:
---   backend/db/down/05_20261202_c6_help_content.down.sql
+-- Applies on top of 05_20261202_c5_trouble_tickets.sql. Rollback:
+--   backend/db/down/06_20261202_c6_help_content.down.sql
 --
 -- Design:
 --   * The default help text ships with the frontend

@@ -2,8 +2,8 @@
 --
 -- Ticket: #20 (C6 — Reports, print/preview, export, contextual help, ...)
 --
--- Applies on top of 06_20261202_c6_value_lists.sql. Rollback:
---   backend/db/down/07_20261202_c6_validation_settings.down.sql
+-- Applies on top of 07_20261202_c6_value_lists.sql. Rollback:
+--   backend/db/down/08_20261202_c6_validation_settings.down.sql
 --
 -- Design (same pattern as help_content and value_list_items):
 --   * The settings and their defaults are defined in backend/app.py

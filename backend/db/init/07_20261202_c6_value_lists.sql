@@ -2,8 +2,8 @@
 --
 -- Ticket: #20 (C6 — Reports, print/preview, export, contextual help, ...)
 --
--- Applies on top of 05_20261202_c6_help_content.sql. Rollback:
---   backend/db/down/06_20261202_c6_value_lists.down.sql
+-- Applies on top of 06_20261202_c6_help_content.sql. Rollback:
+--   backend/db/down/07_20261202_c6_value_lists.down.sql
 --
 -- Design (same pattern as help_content):
 --   * Default lists ship with the frontend (frontend/src/lib/value-lists.js).

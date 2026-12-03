@@ -16,6 +16,8 @@ import auth_store
 import db
 import order_logic
 import shipment_logic
+import ticket_routes
+import ticket_store
 
 
 load_dotenv()
@@ -500,6 +502,58 @@ def get_inventory():
     except Exception:
         app.logger.exception("Unable to retrieve inventory")
         return {"error": "Unable to retrieve inventory"}, 500
+
+
+@app.post("/api/inventory/<item_id>/removals")
+@login_required
+@require_role("admin")
+def record_inventory_removal(item_id):
+    """Record a defect or spoilage removal and return the ledger-linked ticket."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return {"error": "A removal reason and quantity are required"}, 400
+    quantity = data.get("quantity")
+    disposition = data.get("disposition")
+    if type(quantity) is not int or not 0 < quantity <= 2147483647:
+        return {"error": "Enter a positive whole-number quantity"}, 400
+    if disposition not in ("defective", "spoilage"):
+        return {"error": "Choose Defective product or Product spoilage"}, 400
+
+    try:
+        with db.transaction() as cur:
+            cur.execute(
+                """
+                select id from public.apply_inventory_movement(
+                    %s, 'adjustment', %s, %s, %s, null, null, %s
+                )
+                """,
+                (item_id, -quantity, disposition, g.user["id"], _text(data.get("notes")) or None),
+            )
+            movement = cur.fetchone()
+            cur.execute(
+                """
+                select id, ticket_number from trouble_tickets
+                where inventory_movement_id = %s and org_id = %s
+                """,
+                (movement["id"], g.user["org_id"]),
+            )
+            ticket = cur.fetchone()
+        return {
+            "data": {
+                "movement_id": str(movement["id"]),
+                "ticket_id": str(ticket["id"]),
+                "ticket_number": ticket["ticket_number"],
+            },
+        }, 201
+    except (pg_errors.InvalidTextRepresentation, pg_errors.NoDataFound):
+        return {"error": "Inventory item not found"}, 404
+    except pg_errors.CheckViolation:
+        return {"error": "Removal would leave insufficient stock for current reservations"}, 409
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except psycopg.Error:
+        app.logger.exception("Unable to record the inventory removal")
+        return {"error": "Unable to record the inventory removal"}, 502
 
 
 # --- Customers (C2, REQ-005/UC-04, ORD-002, GEN-013/GEN-014) -----------------
@@ -1661,12 +1715,7 @@ def add_shipment_event(shipment_id):
 @login_required
 @require_role("admin")
 def record_loss_damage(shipment_id):
-    """Record a lost or damaged box and open a trouble ticket (SHP-008/009).
-
-    The ticket is the minimal slice C5 asks for: a stored trouble ticket
-    linked to the shipment, so the problem is not lost before the ticket
-    module formalizes its fields and lifecycle.
-    """
+    """Record a lost or damaged box and its trouble ticket together (SHP-008/009)."""
     payload, error = shipment_logic.validate_loss_damage_payload(
         request.get_json(silent=True) or {}
     )
@@ -1677,10 +1726,9 @@ def record_loss_damage(shipment_id):
         with db.transaction() as cur:
             cur.execute(
                 """
-                select s.id, s.order_id, o.order_number, c.name as customer_name
+                select s.id, s.order_id, o.order_number, o.customer_id
                 from shipments s
-                join orders o on o.id = s.order_id
-                join customers c on c.id = o.customer_id
+                join orders o on o.id = s.order_id and o.org_id = s.org_id
                 where s.id = %s and s.org_id = %s
                 """,
                 (shipment_id, g.user["org_id"]),
@@ -1706,8 +1754,10 @@ def record_loss_damage(shipment_id):
                 insert into shipment_loss_damage
                     (shipment_id, shipment_box_id, problem_type, description,
                      shipping_vendor_id, cost, reported_by)
-                values (%s, %s, %s::public.shipment_loss_damage_type, %s,
-                        %s, %s, %s)
+                select %s, %s, %s::public.shipment_loss_damage_type, %s, %s, %s, %s
+                where %s::uuid is null or exists (
+                    select 1 from shipment_boxes where id = %s and shipment_id = %s
+                )
                 returning id, shipment_id, shipment_box_id, problem_type,
                           description, shipping_vendor_id, cost, ticket_id,
                           reported_at
@@ -1720,31 +1770,30 @@ def record_loss_damage(shipment_id):
                     payload["shipping_vendor_id"],
                     payload["cost"],
                     g.user["id"],
+                    payload["shipment_box_id"],
+                    payload["shipment_box_id"],
+                    shipment_id,
                 ),
             )
             loss = cur.fetchone()
+            if loss is None:
+                return {"error": "Shipment box not found on this shipment"}, 404
 
-            # SHP-009: notify Trouble Ticket Management for each lost or
-            # damaged shipment. One ticket per loss/damage record.
-            cur.execute(
-                """
-                insert into trouble_tickets
-                    (org_id, order_id, shipment_id, title, description,
-                     priority, status, created_by)
-                values (%s, %s, %s, %s, %s, 'medium', 'open', %s)
-                returning id, ticket_number
-                """,
-                (
-                    g.user["org_id"],
-                    shipment["order_id"],
-                    shipment_id,
-                    f"{payload['problem_type'].capitalize()} box on shipment "
-                    f"{shipment['order_number']}",
-                    f"{payload['description']} (vendor: {vendor['name']})",
-                    g.user["id"],
-                ),
+            issue_type = f"{payload['problem_type'].capitalize()} shipment box"
+            reported_on = ticket_store.utc_date(loss["reported_at"])
+            ticket = ticket_store.insert_ticket(
+                cur,
+                g.user,
+                title=f"{issue_type} on order {shipment['order_number']}",
+                description=f"{payload['description']} (vendor: {vendor['name']})",
+                problem_type=issue_type,
+                customer_id=shipment.get("customer_id"),
+                reported_on=reported_on,
+                detected_on=reported_on,
+                source_module="shipment_tracking",
+                order_id=shipment["order_id"],
+                shipment_id=shipment_id,
             )
-            ticket = cur.fetchone()
 
             cur.execute(
                 """
@@ -3556,11 +3605,7 @@ def order_availability():
 @app.post("/api/orders/shortage-ticket")
 @login_required
 def request_shortage_ticket():
-    """Let the user raise a trouble ticket when stock is short (ORD-011).
-
-    The trigger is user-requested, not automatic; C5 owns the ticket's
-    lifecycle, and this writes the persistence row so the problem is recorded.
-    """
+    """Record a user-requested report of an order that could not be taken (ORD-011)."""
     data = request.get_json(silent=True) or {}
     if not isinstance(data, dict):
         return {"error": "A customer and at least one line are required"}, 400
@@ -3572,31 +3617,54 @@ def request_shortage_ticket():
     if error:
         return {"error": error}, 400
 
-    description = _text(data.get("description")) or (
-        "Order could not be taken because inventory is insufficient: "
-        + ", ".join(
-            f"{line['quantity']} of item {line['inventory_item_id']}"
-            for line in lines
-        )
-    )
-
     try:
         with db.transaction() as cur:
             cur.execute(
                 """
-                insert into trouble_tickets
-                    (org_id, title, description, priority, created_by)
-                values (%s, %s, %s, 'high'::public.ticket_priority, %s)
-                returning id, ticket_number
+                select c.id from customers c
+                where c.id = %s and c.org_id = %s for key share
                 """,
-                (
-                    g.user["org_id"],
-                    "Shortage on a new order",
-                    description,
-                    g.user["id"],
-                ),
+                (customer_id, g.user["org_id"]),
             )
-            ticket = cur.fetchone()
+            if cur.fetchone() is None:
+                return {"error": "Customer not found"}, 404
+            cur.execute(
+                """
+                select id, name, quantity_available from inventory_items
+                where id = any(%s::uuid[])
+                """,
+                ([line["inventory_item_id"] for line in lines],),
+            )
+            inventory = {str(item["id"]): item for item in cur.fetchall()}
+            if any(line["inventory_item_id"] not in inventory for line in lines):
+                return {"error": "Inventory item not found"}, 404
+            details = []
+            for line in lines:
+                item = inventory[line["inventory_item_id"]]
+                if line["quantity"] > item["quantity_available"]:
+                    details.append(
+                        f"{item['name']}: {line['quantity']} requested, {item['quantity_available']} available"
+                    )
+            if not details:
+                return {"error": "Inventory can now fulfill the requested quantities"}, 409
+            notes = _text(data.get("description"))
+            description = "Order could not be taken because inventory is insufficient. " + "; ".join(details)
+            if notes:
+                description += "\n" + notes
+            detected_on = datetime.now(timezone.utc).date()
+            ticket = ticket_store.insert_ticket(
+                cur,
+                g.user,
+                title="Shortage on a new order",
+                description=description,
+                priority="high",
+                problem_type="Inventory shortage",
+                customer_id=customer_id,
+                reported_on=detected_on,
+                detected_on=detected_on,
+                source_module="order_entry",
+                shortage_lines=lines,
+            )
 
         return {
             "message": "Trouble ticket created",
@@ -4272,6 +4340,9 @@ def report_inventory_disposition():
     except Exception:
         app.logger.exception("Unable to build the inventory disposition report")
         return {"error": "Unable to build the inventory disposition report"}, 500
+
+
+ticket_routes.register(app, login_required, require_role)
 
 
 if __name__ == "__main__":
