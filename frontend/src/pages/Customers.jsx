@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { StatusPill } from "@/components/StatusPill";
 import PrintButton from "@/components/PrintButton";
+import ScreenHelp from "@/components/ScreenHelp";
 import { isAdmin } from "@/lib/auth";
 import { listCustomers } from "@/lib/customers-api";
 
@@ -66,6 +67,7 @@ function Customers() {
           </p>
         </div>
         <div className="flex items-center gap-2" data-print-hide>
+          <ScreenHelp screen="customers" />
           <PrintButton />
           {isAdmin() && (
             <Link to="/customers/new" className={buttonVariants()}>

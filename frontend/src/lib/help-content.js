@@ -1,0 +1,85 @@
+// Contextual help content (GEN-021 screen level, GEN-022 field level).
+//
+// Keys are "<screen>.<field>". `required` drives the mandatory-field marker,
+// so keep it in sync with the matching validate*Form function
+// (help-content.test.js checks the customer form).
+//
+// This is a static registry for now. When help becomes editable by authorized
+// users (GEN-019/020), this file becomes the default/fallback content and the
+// API supplies overrides via getFieldHelp / getScreenHelp.
+
+export const SCREEN_HELP = {
+  customers: {
+    title: "Customers",
+    body: "Search and open customer records. Customer records are reused by orders, shipments, and trouble tickets. Use Print / Preview to print the current list.",
+  },
+  "customer-new": {
+    title: "Add customer",
+    body: "Enter the customer's contact details and addresses. Fields marked * are required. Status controls the order-size limit applied when orders are entered.",
+  },
+};
+
+export const FIELD_HELP = {
+  "customer.name": {
+    required: true,
+    text: "Legal or trading name of the customer. Shown on orders, invoices, and shipping labels.",
+  },
+  "customer.email": {
+    required: false,
+    text: "Contact email for order confirmations and invoices. Must be a valid address if provided.",
+  },
+  "customer.phone": {
+    required: false,
+    text: "Main contact phone number, any format.",
+  },
+  "customer.status": {
+    required: true,
+    text: "Controls order-size limits: Preferred is unlimited, OK up to $3,000, Shaky up to $500.",
+  },
+  "customer.address_line_1": {
+    required: true,
+    text: "Street address where orders are shipped.",
+  },
+  "customer.address_line_2": {
+    required: false,
+    text: "Suite, unit, or attention line.",
+  },
+  "customer.city": { required: false, text: "Shipping city." },
+  "customer.state": {
+    required: false,
+    text: "Two-letter state abbreviation, e.g. WA.",
+  },
+  "customer.postal_code": {
+    required: false,
+    text: "ZIP or postal code for the shipping address.",
+  },
+  "customer.billing_line_1": {
+    required: true,
+    text: "Street address invoices are sent to. Required only when billing differs from shipping.",
+  },
+  "customer.billing_line_2": {
+    required: false,
+    text: "Suite, unit, or attention line for invoices.",
+  },
+  "customer.billing_city": { required: false, text: "Billing city." },
+  "customer.billing_state": {
+    required: false,
+    text: "Two-letter state abbreviation for billing.",
+  },
+  "customer.billing_postal": {
+    required: false,
+    text: "ZIP or postal code for the billing address.",
+  },
+  "customer.notes": {
+    required: false,
+    text: "Internal notes only. Not shown to the customer or printed on invoices.",
+  },
+};
+
+export function getFieldHelp(key) {
+  return FIELD_HELP[key] ?? null;
+}
+
+export function getScreenHelp(key) {
+  return SCREEN_HELP[key] ?? null;
+}
