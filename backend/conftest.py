@@ -47,6 +47,7 @@ def fake_db(monkeypatch):
         "inventory_rows": [],  # rows returned for `from inventory_items`
         "customer_rows": [],  # rows returned for `from customers` selects
         "customer_address_rows": [],  # rows returned for `from customer_addresses`
+        "help_rows": [],  # rows returned for any help_content statement
         "raise_on_query": None,  # exception to raise from query()
         "query_raise": None,  # exception to raise for matching SQL only
         "query_raise_on": None,  # SQL substring that triggers query_raise
@@ -79,6 +80,8 @@ def fake_db(monkeypatch):
         query_raise_on = state["query_raise_on"]
         if query_raise_on is not None and query_raise_on.lower() in lowered:
             raise state["query_raise"]
+        if "help_content" in lowered:
+            return state["help_rows"]
         if "from users" in lowered:
             return state["user_rows"]
         if "from profiles" in lowered:

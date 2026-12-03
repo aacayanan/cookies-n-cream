@@ -892,5 +892,122 @@ def delete_customer(customer_id):
         return {"error": "Unable to delete customer"}, 502
 
 
+# --- Contextual help (C6, GEN-019/020/021/022) --------------------------------
+# Default help text ships with the frontend; help_content stores only the
+# overrides an organization's admins have written. Everyone in the org reads
+# them; only admins write (enforced here, server-side — GEN-020).
+
+HELP_KEY_RE = re.compile(r"^[a-z0-9_-]+(\.[a-z0-9_-]+)*$")
+HELP_KEY_MAX_LENGTH = 100
+HELP_BODY_MAX_LENGTH = 2000
+
+
+def _valid_help_key(key):
+    return (
+        isinstance(key, str)
+        and len(key) <= HELP_KEY_MAX_LENGTH
+        and HELP_KEY_RE.match(key) is not None
+    )
+
+
+@app.get("/api/help")
+@login_required
+def list_help():
+    """All help overrides for the caller's organization, keyed by help_key."""
+    try:
+        rows = db.query(
+            """
+            select help_key, body, updated_at
+            from help_content
+            where org_id = %s
+            order by help_key
+            """,
+            (g.user["org_id"],),
+        )
+        data = {
+            row["help_key"]: {
+                "body": row["body"],
+                "updated_at": _iso(row["updated_at"]),
+            }
+            for row in rows
+        }
+        return {"data": data}, 200
+
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to load help content")
+        return {"error": "Unable to load help content"}, 500
+
+
+@app.put("/api/help/<help_key>")
+@login_required
+@require_role("admin")
+def update_help(help_key):
+    """Create or replace one help override (admins only)."""
+    if not _valid_help_key(help_key):
+        return {"error": "Invalid help key"}, 400
+
+    payload = request.get_json(silent=True) or {}
+    body = _text(payload.get("body")) if isinstance(payload, dict) else ""
+    if not body:
+        return {"error": "Help text is required"}, 400
+    if len(body) > HELP_BODY_MAX_LENGTH:
+        return {
+            "error": f"Help text must be {HELP_BODY_MAX_LENGTH} characters or fewer"
+        }, 400
+
+    try:
+        rows = db.query(
+            """
+            insert into help_content (org_id, help_key, body, updated_by)
+            values (%s, %s, %s, %s)
+            on conflict (org_id, help_key) do update
+               set body = excluded.body,
+                   updated_by = excluded.updated_by
+            returning help_key, body, updated_at
+            """,
+            (g.user["org_id"], help_key, body, g.user["id"]),
+        )
+        row = rows[0]
+        return {
+            "message": "Help updated",
+            "data": {
+                "key": row["help_key"],
+                "body": row["body"],
+                "updated_at": _iso(row["updated_at"]),
+            },
+        }, 200
+
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to update help content")
+        return {"error": "Unable to update help content"}, 502
+
+
+@app.delete("/api/help/<help_key>")
+@login_required
+@require_role("admin")
+def reset_help(help_key):
+    """Remove an override so the built-in default shows again (admins only)."""
+    if not _valid_help_key(help_key):
+        return {"error": "Invalid help key"}, 400
+
+    try:
+        db.query(
+            "delete from help_content where org_id = %s and help_key = %s",
+            (g.user["org_id"], help_key),
+        )
+        # Idempotent: resetting a key that has no override is not an error.
+        return "", 204
+
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to reset help content")
+        return {"error": "Unable to reset help content"}, 502
+
+
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000, debug=True)
