@@ -77,8 +77,28 @@ def fake_db(monkeypatch):
         "order_rows": [],  # rows returned for `from orders` selects
         "order_item_rows": [
             # the order line a box ships by default
-            {"id": "oi-1", "quantity": 10, "already_shipped": 0}
+            {
+                "id": "oi-1",
+                "order_id": "order-1",
+                "inventory_item_id": "inv-1",
+                "quantity": 10,
+                "unit_price": 100.0,
+                "already_shipped": 0,
+            }
         ],  # rows returned for `from order_items` selects
+        "inventory_reservation_rows": [],  # `from inventory_reservations`
+        "order_payment_rows": [],  # `from order_payments` selects
+        "planned_receipt_rows": [],  # `from planned_receipts` selects
+        "new_order": {"id": "order-new", "order_number": 100},
+        "new_order_item": {"id": "oi-new", "quantity": 2, "unit_price": 100.0},
+        "new_reservation": {"id": "res-new"},
+        "new_payment": {"id": "pay-new", "received_on": "2026-12-02"},
+        "updated_order": {"id": "order-new"},
+        "customer_lookup_row": {"id": "cust-1", "name": "Creamery", "status": "ok"},
+        "shipping_address_row": {"address_line_1": "1 Main St"},
+        "eta_row": {"expected_date": "2026-12-10"},
+        "available_row": {"quantity_available": 5},
+        "latest_payment_row": {"latest": "2026-12-02"},
         "help_rows": [],  # rows returned for help_content statements (C6)
         "value_list_rows": [],  # rows returned for `from value_list_items` (C6)
         "raise_on_query": None,  # exception to raise from query()
@@ -181,6 +201,9 @@ def fake_db(monkeypatch):
         "shipping_rates": "rate_rows",
         "orders": "order_rows",
         "order_items": "order_item_rows",
+        "inventory_reservations": "inventory_reservation_rows",
+        "order_payments": "order_payment_rows",
+        "planned_receipts": "planned_receipt_rows",
     }
     state["rows_by_table"] = rows_by_table
 
@@ -249,6 +272,43 @@ def fake_db(monkeypatch):
             if "insert into trouble_tickets" in lowered:
                 row = state["new_ticket"]
                 return dict(row) if row is not None else None
+            # C3 order-entry lookups and writes.
+            if "insert into orders" in lowered:
+                row = state["new_order"]
+                return dict(row) if row is not None else None
+            if "insert into order_items" in lowered:
+                row = state["new_order_item"]
+                return dict(row) if row is not None else None
+            if "insert into inventory_reservations" in lowered:
+                row = state["new_reservation"]
+                return dict(row) if row is not None else None
+            if "insert into order_payments" in lowered:
+                row = state["new_payment"]
+                return dict(row) if row is not None else None
+            if "update orders" in lowered:
+                row = state["updated_order"]
+                return dict(row) if row is not None else None
+            if "update inventory_items" in lowered:
+                row = state["available_row"]
+                return dict(row) if row is not None else None
+            if "select quantity_available from inventory_items" in lowered:
+                row = state["available_row"]
+                return dict(row) if row is not None else None
+            if "select id from orders" in lowered:
+                row = state["order_row"]
+                return dict(row) if row is not None else None
+            if "from customers c" in lowered:
+                row = state["customer_lookup_row"]
+                return dict(row) if row is not None else None
+            if "from customer_addresses" in lowered:
+                row = state["shipping_address_row"]
+                return dict(row) if row is not None else None
+            if "from planned_receipts" in lowered:
+                row = state["eta_row"]
+                return dict(row) if row is not None else None
+            if "select max(received_on)" in lowered:
+                row = state["latest_payment_row"]
+                return dict(row) if row is not None else None
             # Lookups the shipment routes run inside their transaction. Each
             # is dispatched on the statement, so a test seeds the row it
             # cares about rather than a positional queue.
@@ -277,6 +337,16 @@ def fake_db(monkeypatch):
             lowered = (state["last_cursor_sql"] or "").lower()
             if "from order_items" in lowered:
                 return state["order_item_rows"]
+            if "from inventory_items" in lowered:
+                return state["inventory_rows"]
+            if "from order_payments" in lowered:
+                return state["order_payment_rows"]
+            if "from planned_receipts" in lowered:
+                return state["planned_receipt_rows"]
+            if "from inventory_reservations" in lowered:
+                return state["inventory_reservation_rows"]
+            if "from shipment_box_items" in lowered:
+                return state["shipment_box_item_rows"]
             if "from shipments" in lowered:
                 return state["shipment_rows"]
             if "from shipping_methods" in lowered:

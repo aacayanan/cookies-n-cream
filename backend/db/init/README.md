@@ -11,6 +11,8 @@ backend/db/init/02_20261202_c1_schema_expansion.sql        a forward migration
 backend/db/down/02_20261202_c1_schema_expansion.down.sql   its rollback
 backend/db/init/03_20261202_c4_shipments.sql               a forward migration
 backend/db/down/03_20261202_c4_shipments.down.sql          its rollback
+backend/db/init/04_20261202_c3_orders.sql                  a forward migration
+backend/db/down/04_20261202_c3_orders.down.sql             its rollback
 ```
 
 - **`01_schema.sql` is the baseline.** Later tickets do not edit it. It stays
@@ -70,13 +72,15 @@ docker compose exec backend python db/seed_dev.py
 ```bash
 bash backend/db/verify/verify_c1_schema.sh
 bash backend/db/verify/verify_c4_schema.sh
+bash backend/db/verify/verify_c3_schema.sh
 ```
 
 The harness applies the baseline and the migration to a scratch database
 inside the `db` container, runs the acceptance assertions, applies the
 rollback, checks the baseline came back, then re-applies the migration and
 runs the assertions again. It never touches the development database. The C4
-harness applies the baseline and C1 first, then the C4 migration.
+harness applies the baseline and C1 first, then the C4 migration; the C3
+harness applies the baseline, C1 and C4 first, then the C3 migration.
 
 The same checks are available to pytest, but only when a throwaway database
 is pointed at:

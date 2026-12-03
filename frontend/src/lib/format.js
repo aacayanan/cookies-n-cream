@@ -10,3 +10,10 @@ export function formatStatus(status) {
   const text = status.replaceAll("_", " ");
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
+
+// Money is stored/serialized as a number or numeric string; display it as
+// US dollars with two decimals. Values that are not finite render as $0.00.
+export function formatMoney(value) {
+  const number = Number(value ?? 0);
+  return `$${(Number.isFinite(number) ? number : 0).toFixed(2)}`;
+}
