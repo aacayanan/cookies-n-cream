@@ -11,7 +11,9 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import FormField from "@/components/FormField";
+import PrintButton from "@/components/PrintButton";
+import ScreenHelp from "@/components/ScreenHelp";
 import { StatusPill } from "@/components/StatusPill";
 import { isAdmin } from "@/lib/auth";
 import { formatMoney, formatStatus } from "@/lib/format";
@@ -27,12 +29,18 @@ import { cn } from "@/lib/utils";
 const fieldClasses =
   "h-8 w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 text-base transition-colors outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 md:text-sm";
 
-function Field({ id, label, children }) {
+// Field help (GEN-021/022) comes from the shared FormField. The help key is
+// "order.<field>", with any line index dropped: line_item_0 -> order.line_item.
+function Field({ id, label, error, children }) {
   return (
-    <div className="flex flex-col gap-2">
-      <Label htmlFor={id}>{label}</Label>
+    <FormField
+      id={id}
+      label={label}
+      error={error}
+      helpKey={`order.${id.replace(/_\d+$/, "")}`}
+    >
       {children}
-    </div>
+    </FormField>
   );
 }
 
@@ -235,10 +243,18 @@ function OrderDetail() {
 
   return (
     <div className="flex flex-col gap-6">
+      <header data-print-only className="border-b border-black pb-3">
+        <p className="text-sm font-semibold">ICE TRACK</p>
+        <p className="text-xs">
+          Order #{order.order_number} · {order.customer_name} · printed{" "}
+          {new Date().toLocaleDateString()}
+        </p>
+      </header>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <Link
             to="/orders"
+            data-print-hide
             className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
           >
             <ArrowLeft className="size-4" />
@@ -253,10 +269,15 @@ function OrderDetail() {
         </div>
         <div className="flex items-center gap-3">
           <StatusPill status={order.status} />
+          <div className="flex items-center gap-3" data-print-hide>
+            <ScreenHelp screen="order-detail" />
+            {!isEditing && <PrintButton />}
+          </div>
           {admin && order.status !== "cancelled" && (
             <Button
               variant="outline"
               size="sm"
+              data-print-hide
               onClick={() => setIsEditing((value) => !value)}
             >
               {isEditing ? "Stop editing" : "Edit details"}
@@ -266,6 +287,7 @@ function OrderDetail() {
             <Button
               variant="destructive"
               size="sm"
+              data-print-hide
               onClick={handleCancel}
               disabled={busy}
             >
@@ -455,6 +477,7 @@ function OrderDetail() {
                 ))}
                 {admin && (
                   <form
+                    data-print-hide
                     onSubmit={handlePayment}
                     className="mt-3 flex flex-col gap-2 border-t border-border pt-3"
                   >

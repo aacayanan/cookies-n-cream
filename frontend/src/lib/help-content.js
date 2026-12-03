@@ -37,6 +37,18 @@ export const SCREEN_HELP = {
     title: "Shipment reports",
     body: "Orders ready to ship, shipments sent but not yet delivered, and lost or damaged shipments for a period. Use Print / Preview to print them.",
   },
+  orders: {
+    title: "Orders",
+    body: "All of your organization's orders, newest first. Open an order to see its lines, shipments and payments. Use Print / Preview to print the list.",
+  },
+  "order-new": {
+    title: "New order",
+    body: "Choose the customer, then add one line per item. Stock is reserved when the order is saved. Order totals are limited by customer status: Preferred has no limit, OK up to $3,000, Shaky up to $500. Fields marked * are required.",
+  },
+  "order-detail": {
+    title: "Order",
+    body: "Lines, totals, shipments and payments for one order. Admins can edit dates and notes, record payments, or cancel the order. Use Print / Preview to print it.",
+  },
   "customer-new": {
     title: "Add customer",
     body: "Enter the customer's contact details and addresses. Fields marked * are required. Status controls the order-size limit applied when orders are entered.",
@@ -44,6 +56,42 @@ export const SCREEN_HELP = {
 };
 
 export const FIELD_HELP = {
+  "order.customer_id": {
+    required: true,
+    text: "The customer placing the order. It needs a complete shipping address; their status sets the order-size limit.",
+  },
+  "order.requested_shipping_type": {
+    required: false,
+    text: "How the customer wants it shipped, e.g. frozen or refrigerated.",
+  },
+  "order.requested_receipt_date": {
+    required: false,
+    text: "The date the customer wants to receive the order.",
+  },
+  "order.expected_ship_date": {
+    required: false,
+    text: "When you expect the order to leave the warehouse.",
+  },
+  "order.notes": {
+    required: false,
+    text: "Internal notes about this order.",
+  },
+  "order.line_item": {
+    required: true,
+    text: "The inventory item (flavor and container size). Each item can appear on only one line.",
+  },
+  "order.line_qty": {
+    required: true,
+    text: "How many units to order. It must be more than zero and is reserved from available stock.",
+  },
+  "order.received_on": {
+    required: true,
+    text: "The date the payment was received.",
+  },
+  "order.amount": {
+    required: true,
+    text: "The amount received, in dollars.",
+  },
   "customer.name": {
     required: true,
     text: "Legal or trading name of the customer. Shown on orders, invoices, and shipping labels.",
