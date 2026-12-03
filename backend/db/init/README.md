@@ -63,6 +63,16 @@ data back across a table split. They are idempotent (`if exists` throughout).
 
 ## Resetting the dev database
 
+For a presentation-ready database, one command drops and recreates the schema,
+applies every migration above, and loads the six-month demo dataset (see
+[DEMO.md](../../../DEMO.md)):
+
+```bash
+make demo
+```
+
+The same reset with the small development seed instead:
+
 ```bash
 docker compose down -v
 docker compose up -d db          # reapplies every migration from scratch

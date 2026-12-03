@@ -18,6 +18,9 @@ ICE TRACK is a web application for managing customers, orders, inventory, shipme
 cookies-n-cream/
 ├── backend/
 │   ├── app.py
+│   ├── db/
+│   │   ├── demo_data.py     # deterministic six-month demo dataset
+│   │   └── seed_demo.py     # reset + migrate + seed command
 │   ├── requirements.txt
 │   └── Dockerfile
 ├── frontend/
@@ -25,6 +28,8 @@ cookies-n-cream/
 │   ├── package.json
 │   └── Dockerfile
 ├── meeting-notes/
+├── DEMO.md                  # live-demo data, accounts and walkthrough
+├── Makefile                 # make demo
 ├── docker-compose.yml
 └── README.md
 ```
@@ -238,8 +243,20 @@ docker compose exec -T db psql -U ice_track -d ice_track -v ON_ERROR_STOP=1 -f -
   < backend/db/down/03_20261202_c4_shipments.down.sql
 ```
 
-Resetting the database from scratch (drops all data, then re-applies every
-migration and re-seeds the admin account):
+Resetting the database from scratch is one command:
+
+```bash
+make demo
+```
+
+It drops and recreates the `public` schema, applies every migration in
+`backend/db/init/`, and loads the six-month demo dataset (three branches,
+customers, orders, shipments, payments, inventory movements and tickets). It is
+safe to re-run and is the recommended recovery during a presentation. See
+[DEMO.md](DEMO.md) for the dataset, accounts and guided walkthrough.
+
+For a bare development database instead (one organization, the admin account
+and the shipping catalogue only), use the original seed:
 
 ```bash
 docker compose down -v
@@ -247,10 +264,8 @@ docker compose up -d db
 docker compose exec backend python db/seed_dev.py
 ```
 
-The dev seed also creates the shipping catalogue — the regions, methods,
-vendors and rates the shipment screens need. `seed_demo_shipment.py` adds an
-opt-in demo order and shipment, so the module can be exercised end to end
-before order entry exists:
+`seed_demo_shipment.py` remains available as a tiny, opt-in order/shipment
+fixture on top of `seed_dev.py`:
 
 ```bash
 docker compose exec backend python db/seed_demo_shipment.py
@@ -324,6 +339,32 @@ Stop the containers:
 ```bash
 docker compose down
 ```
+
+## Demo Dataset (live demo)
+
+For a presentation-ready dataset, run the single reset-and-seed command from
+the project root:
+
+```bash
+make demo
+```
+
+It ensures the database is healthy, rebuilds the backend image if needed,
+drops and recreates the schema, applies every migration, and loads six months
+of deterministic demo data: three branch organizations on a shared product
+catalogue with per-location shipping prices, 72 customers, 370 orders,
+shipments, payments, stock movements, reports and 100+ trouble tickets.
+
+Then start the stack and sign in with `admin@dev.local` / `dev-admin-123` (or
+`member@dev.local` / `dev-member-123` for the member view):
+
+```bash
+docker compose up -d --build
+```
+
+[DEMO.md](DEMO.md) has the full data summary, all branch accounts, the guided
+walkthrough and the recovery steps (including `make demo-reset-volume` if the
+Postgres volume ever needs to be dropped).
 
 ## Trying the Shipment Module (C4)
 
