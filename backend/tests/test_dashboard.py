@@ -2,7 +2,8 @@
 
 Covers the counts (open orders, packed / in-transit / delayed shipments, low
 stock, open and urgent tickets, overdue invoices), the recent/attention lists,
-org scoping, auth, the empty state and the database-unreachable 503 path.
+the trend chart's daily order/revenue buckets and range windows, org scoping,
+auth, the empty state and the database-unreachable 503 path.
 """
 
 from datetime import date, datetime, timezone
@@ -64,6 +65,12 @@ def ticket(**overrides):
         "status": "open",
         "reported_on": "2026-12-09",
     }
+    row.update(overrides)
+    return row
+
+
+def payment(**overrides):
+    row = {"id": "p-1", "received_on": "2026-12-10", "amount": "100.00"}
     row.update(overrides)
     return row
 
@@ -198,6 +205,10 @@ def test_recent_lists_keep_query_order_and_serialize_fields():
             "customer_name": "ACME Distribution",
             "status": "pending",
             "total_amount": 412.5,
+            "amount_paid": 0.0,
+            "payment_status": "unpaid",
+            "item_quantity": 0,
+            "expected_ship_date": None,
             "created_at": "2026-12-10T10:00:00+00:00",
         }
     ]
@@ -206,6 +217,37 @@ def test_recent_lists_keep_query_order_and_serialize_fields():
     assert data["recent_shipments"][0]["delivered"] is True
     assert data["open_tickets"][0]["reported_on"] == "2026-12-09"
     assert data["low_stock"][0]["quantity_available"] == 5
+
+
+def test_recent_orders_carry_quantity_payment_and_ship_date():
+    data = dashboard_logic.summarize(
+        [
+            order(
+                id="paid",
+                item_quantity=7,
+                amount_paid="412.50",
+                expected_ship_date="2026-12-15",
+            ),
+            order(id="partial", total_amount="100.00", amount_paid="40.00"),
+            order(id="unpaid", total_amount="100.00", amount_paid="0"),
+            order(id="free", total_amount="0", amount_paid="0"),
+        ],
+        [],
+        [],
+        [],
+        terms_days=30,
+        today=TODAY,
+    )
+
+    rows = {row["id"]: row for row in data["recent_orders"]}
+    assert rows["paid"]["item_quantity"] == 7
+    assert rows["paid"]["amount_paid"] == 412.5
+    assert rows["paid"]["payment_status"] == "paid"
+    assert rows["paid"]["expected_ship_date"] == "2026-12-15"
+    assert rows["partial"]["payment_status"] == "partial"
+    assert rows["unpaid"]["payment_status"] == "unpaid"
+    assert rows["free"]["payment_status"] == "none"
+    assert rows["free"]["expected_ship_date"] is None
 
 
 def test_serializers_accept_datetime_and_date_objects():
@@ -225,6 +267,104 @@ def test_serializers_accept_datetime_and_date_objects():
     assert data["recent_orders"][0]["created_at"] == "2026-12-10T10:00:00+00:00"
     assert data["recent_shipments"][0]["eta"] == "2026-12-14"
     assert data["open_tickets"][0]["reported_on"] == "2026-12-09"
+
+
+# --- Trend chart --------------------------------------------------------------
+
+
+def test_build_trend_zero_fills_every_day():
+    trend = dashboard_logic.build_trend([], [], days=7, today=TODAY)
+
+    assert trend["days"] == 7
+    assert trend["start"] == "2026-12-05"
+    assert trend["end"] == "2026-12-11"
+    assert [point["date"] for point in trend["points"]] == [
+        "2026-12-05",
+        "2026-12-06",
+        "2026-12-07",
+        "2026-12-08",
+        "2026-12-09",
+        "2026-12-10",
+        "2026-12-11",
+    ]
+    assert all(
+        point["orders"] == 0 and point["revenue"] == 0
+        for point in trend["points"]
+    )
+    assert trend["totals"] == {"orders": 0, "revenue": 0}
+    assert trend["previous"] == {"orders": 0, "revenue": 0}
+
+
+def test_build_trend_buckets_orders_and_payments_by_day():
+    trend = dashboard_logic.build_trend(
+        [
+            order(id="o1", created_at="2026-12-11T01:00:00+00:00"),
+            order(id="o2", created_at="2026-12-05T23:00:00+00:00"),
+            # The day before the window belongs to the previous period only.
+            order(id="o3", created_at="2026-12-04T10:00:00+00:00"),
+            # Outside both windows.
+            order(id="o4", created_at="2026-11-01T10:00:00+00:00"),
+            order(id="o5", created_at=None),
+        ],
+        [
+            payment(id="p1", received_on="2026-12-11", amount="100.50"),
+            payment(id="p2", received_on="2026-12-11", amount=49.50),
+            payment(id="p3", received_on="2026-12-05", amount="10"),
+            payment(id="p4", received_on="2026-12-04", amount="300"),
+        ],
+        days=7,
+        today=TODAY,
+    )
+
+    points = {point["date"]: point for point in trend["points"]}
+    assert points["2026-12-11"] == {
+        "date": "2026-12-11",
+        "orders": 1,
+        "revenue": 150.0,
+    }
+    assert points["2026-12-05"] == {
+        "date": "2026-12-05",
+        "orders": 1,
+        "revenue": 10.0,
+    }
+    assert points["2026-12-10"]["orders"] == 0
+    assert trend["totals"] == {"orders": 2, "revenue": 160.0}
+    # The previous seven days (11-28 through 12-04) are compared separately.
+    assert trend["previous"] == {"orders": 1, "revenue": 300.0}
+
+
+def test_build_trend_uses_utc_calendar_days():
+    # 22:00 on 12-04 in UTC-5 is 03:00 on 12-05 in UTC.
+    trend = dashboard_logic.build_trend(
+        [order(created_at="2026-12-04T22:00:00-05:00")],
+        [],
+        days=7,
+        today=TODAY,
+    )
+
+    points = {point["date"]: point for point in trend["points"]}
+    assert points["2026-12-05"]["orders"] == 1
+    assert trend["totals"]["orders"] == 1
+
+
+def test_summarize_includes_a_trend_only_when_requested():
+    data = dashboard_logic.summarize(
+        [], [], [], [], terms_days=30, today=TODAY
+    )
+    assert "trend" not in data
+
+    data = dashboard_logic.summarize(
+        [order(created_at="2026-12-11T01:00:00+00:00")],
+        [],
+        [],
+        [],
+        terms_days=30,
+        today=TODAY,
+        payments=[payment(received_on="2026-12-11", amount="25")],
+        trend_days=7,
+    )
+    assert data["trend"]["days"] == 7
+    assert data["trend"]["totals"] == {"orders": 1, "revenue": 25.0}
 
 
 # --- Endpoint -----------------------------------------------------------------
@@ -259,6 +399,9 @@ def test_dashboard_returns_org_scoped_data(client, auth, fake_db, role):
     assert data["counts"]["open_tickets"] == 1
     assert data["recent_orders"][0]["id"] == "o1"
     assert data["recent_shipments"][0]["id"] == "s1"
+    # The default trend window is 30 days.
+    assert data["trend"]["days"] == 30
+    assert len(data["trend"]["points"]) == 30
 
     # Business queries are scoped to the caller's organization; inventory is
     # the shared catalogue and carries no org parameter.
@@ -270,6 +413,12 @@ def test_dashboard_returns_org_scoped_data(client, auth, fake_db, role):
         or "from trouble_tickets t" in sql.lower()
     ]
     assert scoped and all(params == ("org-9",) for params in scoped)
+    payment_scoped = [
+        params
+        for sql, params in fake_db["query_calls"]
+        if "from order_payments p" in sql.lower()
+    ]
+    assert payment_scoped and all(params[0] == "org-9" for params in payment_scoped)
     inventory_calls = [
         sql for sql, _ in fake_db["query_calls"] if "from inventory_items i" in sql.lower()
     ]
@@ -288,6 +437,46 @@ def test_dashboard_empty_state_is_all_zero(client, auth, fake_db):
     assert data["recent_shipments"] == []
     assert data["low_stock"] == []
     assert data["open_tickets"] == []
+    assert data["trend"]["totals"] == {"orders": 0, "revenue": 0}
+    assert data["trend"]["previous"] == {"orders": 0, "revenue": 0}
+
+
+@pytest.mark.parametrize("range_key, days", [("7d", 7), ("30d", 30), ("90d", 90)])
+def test_dashboard_range_selects_the_trend_window(
+    client, auth, fake_db, range_key, days
+):
+    headers = auth()
+
+    response = client.get(f"{URL}?range={range_key}", headers=headers)
+
+    assert response.status_code == 200
+    trend = response.get_json()["data"]["trend"]
+    assert trend["days"] == days
+    assert len(trend["points"]) == days
+
+
+def test_dashboard_rejects_an_unknown_range(client, auth, fake_db):
+    headers = auth()
+
+    response = client.get(f"{URL}?range=bogus", headers=headers)
+
+    assert response.status_code == 400
+    assert response.get_json()["error"] == "range must be one of 7d, 30d, 90d"
+
+
+def test_dashboard_trend_uses_payments_for_revenue(client, auth, fake_db):
+    headers = auth()
+    today = date.today().isoformat()
+    fake_db["order_payment_rows"] = [
+        payment(id="p1", received_on=today, amount="250.00"),
+    ]
+
+    response = client.get(f"{URL}?range=7d", headers=headers)
+
+    assert response.status_code == 200
+    trend = response.get_json()["data"]["trend"]
+    assert trend["totals"]["revenue"] == 250.0
+    assert trend["points"][-1] == {"date": today, "orders": 0, "revenue": 250.0}
 
 
 def test_dashboard_maps_database_outage_to_503(client, auth, fake_db):

@@ -487,15 +487,26 @@ def get_dashboard():
     One lean query per domain keeps the landing page fast (NB-002, NB-005):
     counts and the recent lists are computed from the same rows by
     ``dashboard_logic.summarize``. Every query is scoped to the caller's
-    organization; inventory is the shared supplier catalogue.
+    organization; inventory is the shared supplier catalogue. ``?range=``
+    selects the trend chart window (7d, 30d or 90d).
     """
     org = g.user["org_id"]
+    raw_range = request.args.get("range", "30d").strip()
+    trend_days = dashboard_logic.TREND_RANGES.get(raw_range)
+    if trend_days is None:
+        return {"error": "range must be one of 7d, 30d, 90d"}, 400
     try:
         # Newest first; amount_paid drives the overdue-invoice count.
         orders = db.query(
             """
             select o.id, o.order_number, o.status, o.total_amount, o.created_at,
+                   o.expected_ship_date,
                    c.name as customer_name,
+                   coalesce(
+                     (select sum(oi.quantity) from order_items oi
+                       where oi.order_id = o.id),
+                     0
+                   ) as item_quantity,
                    coalesce(
                      (select sum(p.amount) from order_payments p
                        where p.order_id = o.id),
@@ -537,6 +548,20 @@ def get_dashboard():
             (org,),
         )
 
+        # Payments from the start of the chart's previous window onward, so
+        # the period-over-period change is computed from real dates. Revenue
+        # is money received, not the billed order totals.
+        window_start = date.today() - timedelta(days=2 * trend_days - 1)
+        payments = db.query(
+            """
+            select p.received_on, p.amount
+            from order_payments p
+            join orders o on o.id = p.order_id
+            where o.org_id = %s and p.received_on >= %s
+            """,
+            (org, window_start),
+        )
+
         terms_days = int(
             get_validation_settings(org)["invoice.terms_days"]
         )
@@ -547,6 +572,8 @@ def get_dashboard():
             tickets,
             terms_days=terms_days,
             today=date.today(),
+            payments=payments,
+            trend_days=trend_days,
         )
         return {"data": data}, 200
 
