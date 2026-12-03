@@ -924,11 +924,27 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 
 | Requirement ID | Test method | Test level/type | Tools required | Test data required | Planned test case(s) |
 |---|---|---|---|---|---|
-| REQ-001 |  |  |  |  |  |
+| REQ-001 | Admin invites, invitee accepts, invitee logs in; used/expired/unknown tokens rejected | Unit + system | pytest, Docker Compose, Chrome | Seeded admin; unique invitee emails | UT-019–UT-023, ST-001 |
+| REQ-002 | Login, logout, idle timeout, session expiry | Unit + integration + system | pytest, Docker Compose, Chrome | Valid and invalid credentials | UT-001–UT-011, IT-001–IT-004, ST-002 |
+| REQ-003 | Admin vs. member permission matrix; deactivated account barred | Unit + system | pytest, Chrome | One admin and one member in the same org; a second org | UT-016–UT-018, UT-048, ST-003 |
+| REQ-004 | Dashboard and navigation render per role | System (manual) | Chrome | Logged-in admin and member | ST-004 |
+| REQ-005 | Customer create, view, edit, delete, validation, wildcard search | Unit + system | pytest, Chrome | Hyphenated name, `Sm*` search, customer with an order | UT-024–UT-029, UT-048–UT-052, ST-005 |
+| REQ-006 | Order entry, server-side totals, credit limits, cancellation, payment date | Unit (logic only) + system | pytest, Chrome | Customers (preferred/ok/shaky), products, tampered totals | UT-030–UT-032 (planned), UT-072–UT-080, ST-006 |
+| REQ-007 | Inventory check, committed vs. available, planned receipts, movement ledger | Unit + integration + system | pytest, Docker Compose, Chrome | Seeded inventory and planned receipts | UT-044, IT-005, IT-009–IT-011, ST-007 |
+| REQ-008 | Shipments with boxes, vendors, rates, activity history, retention, reports | Unit + integration + system | pytest, Docker Compose, Chrome | Order with lines, shipping catalogue, vendor and rate | UT-053–UT-071, IT-013–IT-018, ST-008 |
+| REQ-009 | Trouble ticket raised from a lost/damaged box | Unit + integration + system | pytest, Docker Compose, Chrome | Shipment with a damaged box | UT-060, UT-061, IT-016, ST-009 |
+| REQ-010 | Administrative metrics and account management | System (manual) | Chrome | Admin account | ST-010 |
+| REQ-011 | Validation, honest error messages, unauthenticated access, CORS | Unit + integration + system | pytest, Chrome, browser dev tools | Blank/null inputs, no token, expired token, unlisted origin | UT-002–UT-006, UT-042–UT-047, IT-006, ST-011 |
+
 
 #### Informal Test-Planning Notes
 
-- 
+- Three layers, cheapest first: offline pytest unit tests (database seam mocked), integration tests against a real local Postgres (Compose `db` service and the schema verification harness in 10.c), then manual system tests in the browser against the full local stack.
+- System tests run against a freshly reset stack, using the README's reset sequence: `docker compose down -v`, `docker compose up -d db`, `docker compose exec backend python db/seed_dev.py` (admin plus the shipping catalogue), then `docker compose exec backend python db/seed_demo_shipment.py` (a demo customer, order and shipment, because order entry is not built yet). A second member is created through the invitation flow, so results are repeatable.
+- Environment per the README: Python 3.11, Node 24, npm 11, Docker Desktop; run the full stack with `docker compose up --build` (frontend `http://localhost:5173`, backend `http://localhost:5000`).
+- Requirements whose features are not built (REQ-006 routes and UI, REQ-009 ticket management, REQ-010) are still planned. Their system tests are expected to fail and are recorded as release blockers, not removed.
+- Severity scale used in 10.d: 1 = blocks a core workflow or exposes data, 2 = major feature wrong with no workaround, 3 = minor or has a workaround, 4 = cosmetic.
+- Known environment quirks: macOS AirPlay claims host port 5000 (use another port); Vite binds IPv6 only, so browser tests use `localhost`, not `127.0.0.1`.
 
 #### Test Plan Review Notes *(Optional)*
 
@@ -937,6 +953,214 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 |  |  |  |  |  |  |
 
 ### 10.b. Test Procedures
+
+Each case is run on the reset stack described above. Roles: **Admin** = the seeded `admin@dev.local` (default password `dev-admin-123`, overridable through `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`); **Member** = an account invited by that admin.
+
+##### Test Case `ST-001` — Invitation onboarding
+
+| Field | Details |
+|---|---|
+| Description | An admin invites a member, who accepts and logs in |
+| Requirements tested | REQ-001, REQ-003 |
+| Preconditions | Stack running; seeded admin exists; invitee email unused |
+| Inputs / test data | `member1@example.com`, role member, password of 8+ characters |
+| Tools / environment | Chrome, local stack |
+| Expected result | One-time invite link shown; account created with the invited role and org; reusing the link shows "already been used"; a short password is rejected |
+| Pass/fail criteria | All four observations match |
+
+**Procedure:**
+
+1. Log in as Admin, open Invitations, create an invitation for the test email.
+2. Copy the link, open it in a private window, enter name and password, submit.
+3. Confirm the new member lands on the dashboard without the Invitations page.
+4. Open the same link again; confirm the used-invitation error.
+
+##### Test Case `ST-002` — Login, logout, idle timeout
+
+| Field | Details |
+|---|---|
+| Description | Credentials are checked, logout ends the session server-side, idle sessions expire |
+| Requirements tested | REQ-002, REQ-011 |
+| Preconditions | Admin account exists |
+| Inputs / test data | Correct and wrong passwords; idle timeout set low (`SESSION_IDLE_TIMEOUT`) for the test |
+| Tools / environment | Chrome, dev tools network tab |
+| Expected result | Wrong password shows "Invalid email or password"; logout then re-using the old token gets 401; idle past the timeout redirects to `/login` |
+| Pass/fail criteria | All three behaviors observed |
+
+**Procedure:**
+
+1. Log in with a wrong password, then the correct one.
+2. Copy the session token, click Sign out, then call a data endpoint with the old token.
+3. Log in again, stay idle past the timeout, and click a link.
+
+##### Test Case `ST-003` — Role enforcement
+
+| Field | Details |
+|---|---|
+| Description | Members cannot perform admin-only actions; own-organization visibility holds |
+| Requirements tested | REQ-003, REQ-011 |
+| Preconditions | Admin and member in org A; a second org B with a customer |
+| Inputs / test data | Member session; org B customer id |
+| Tools / environment | Chrome, dev tools |
+| Expected result | Member has no Add/Edit/Delete, Invitations or Shipping settings controls; direct admin API calls return 403; org B data is not visible to org A |
+| Pass/fail criteria | Server returns 403/404 even when the UI hides the control |
+
+**Procedure:**
+
+1. Log in as Member and review the sidebar and the Customers page.
+2. Call `POST /api/invitations`, `DELETE /api/customers/<id>` and `POST /api/shipping/regions` with the member token.
+3. Request an org B customer id as an org A user.
+
+##### Test Case `ST-004` — Dashboard and navigation
+
+| Field | Details |
+|---|---|
+| Description | Each role sees the correct navigation and a working dashboard |
+| Requirements tested | REQ-004 |
+| Preconditions | Admin and member accounts |
+| Inputs / test data | None |
+| Tools / environment | Chrome |
+| Expected result | All sidebar links open their pages; admin-only entries show only for Admin; unknown paths redirect to `/` |
+| Pass/fail criteria | No dead links or blank pages |
+
+**Procedure:**
+
+1. Log in as each role and click every sidebar entry.
+2. Visit a nonexistent path.
+
+##### Test Case `ST-005` — Customers: create, search, edit, delete
+
+| Field | Details |
+|---|---|
+| Description | An admin manages customers; search supports wildcards |
+| Requirements tested | REQ-005, REQ-003 |
+| Preconditions | Admin logged in; no customer named "Mary-Jane Smith-Lee" |
+| Inputs / test data | Name `Mary-Jane Smith-Lee`, status preferred, different shipping and billing addresses |
+| Tools / environment | Chrome |
+| Expected result | Customer saved with both addresses; `Mary*` finds it; missing name or shipping line 1 is rejected; deleting a customer that has an order returns the 409 message |
+| Pass/fail criteria | All observations match, with no unhandled errors |
+
+**Procedure:**
+
+1. Add the customer with a Region selected on each address, then confirm the detail page and that the region persists after a reload.
+2. Search `Mary*` and `Sm?th*`.
+3. Submit the form with a blank name.
+4. Delete a customer that has an order (once orders exist) and one that does not.
+
+##### Test Case `ST-006` — Order entry and cancellation
+
+| Field | Details |
+|---|---|
+| Description | An order is entered with server-side totals, credit-limit checks and stock reservation |
+| Requirements tested | REQ-006, REQ-007 |
+| Preconditions | Customers of each status; stock on hand |
+| Inputs / test data | Multi-line order; tampered `total_amount` of 0.01; order above the customer's credit limit |
+| Tools / environment | Chrome, dev tools |
+| Expected result | Total is computed on the server and ignores the tampered value; over-limit order is rejected; cancelling restores reserved stock |
+| Pass/fail criteria | Totals correct to the cent; committed stock returns to its prior value |
+
+**Procedure:**
+
+1. Create an order and compare the stored total to the line sum plus shipping.
+2. Resend with a tampered total.
+3. Create an over-limit order.
+4. Cancel an unshipped order and check inventory.
+
+> Expected to fail on the current build: the `/api/orders` routes and the order UI are not built (issue #17). Record the failure; do not skip the case.
+
+##### Test Case `ST-007` — Inventory availability
+
+| Field | Details |
+|---|---|
+| Description | Available stock is distinct from committed stock; planned receipts convert to stock |
+| Requirements tested | REQ-007 |
+| Preconditions | Item with stock, a reservation and a planned receipt |
+| Inputs / test data | On hand 10, committed 4, planned receipt of 12 |
+| Tools / environment | Chrome, Docker Compose |
+| Expected result | Available = 6; converting the receipt raises on-hand by 12 and writes a ledger row; converting twice is refused |
+| Pass/fail criteria | Counts match the ledger |
+
+**Procedure:**
+
+1. Open the inventory view and read the three quantities.
+2. Convert the planned receipt.
+3. Attempt the conversion again.
+
+##### Test Case `ST-008` — Shipment with boxes, status history and retention
+
+| Field | Details |
+|---|---|
+| Description | An admin ships an order in boxes; cost comes from the maintained rate; history and retention rules hold |
+| Requirements tested | REQ-008, REQ-003 |
+| Preconditions | Demo order and shipment from `seed_demo_shipment.py` (order entry is not built); shipping catalogue seeded by `seed_dev.py` |
+| Inputs / test data | Two boxes with different methods; a client-supplied cost of 9999.99 |
+| Tools / environment | Chrome, dev tools |
+| Expected result | Cost equals the rate, not the client value; each status change appears in the activity history; an invalid transition is rejected with the allowed next statuses; a shipping-address change is refused once a shipment exists; a reshipment points back at the original; deleting inside the 30-day retention window is refused; the catalogue can be maintained and an in-use method cannot be deleted (409) |
+| Pass/fail criteria | All observations match |
+
+**Procedure:**
+
+1. Create the shipment and inspect cost and history.
+2. Change status forward, then try an invalid jump.
+3. Edit the customer's shipping address, then their billing address.
+4. Create a reshipment from a lost shipment and confirm it points back at the original.
+5. Try to delete the shipment inside the retention window.
+6. Open Shipping settings (admin) and add, edit and delete an entry; delete a method that a shipment uses and confirm the 409.
+7. Open each of the three shipment reports; confirm a reversed date range returns a 400.
+
+##### Test Case `ST-009` — Lost or damaged box raises a ticket
+
+| Field | Details |
+|---|---|
+| Description | Recording loss or damage stores the problem and opens a linked trouble ticket |
+| Requirements tested | REQ-009, REQ-008 |
+| Preconditions | Existing shipment with a box |
+| Inputs / test data | Problem type damaged, vendor, cost 25.00 |
+| Tools / environment | Chrome |
+| Expected result | Record saved; a linked ticket exists with a generated ticket number |
+| Pass/fail criteria | Both records present and linked |
+
+**Procedure:**
+
+1. Open the shipment, record the damage.
+2. Open the linked ticket from the shipment page. [FILL: note whether the Trouble Tickets page also lists it; the notebook still shows ticket management as proposed]
+
+##### Test Case `ST-010` — Administrative metrics and account management
+
+| Field | Details |
+|---|---|
+| Description | Admin views metrics and manages accounts and the idle timeout |
+| Requirements tested | REQ-010 |
+| Preconditions | Admin logged in |
+| Inputs / test data | None |
+| Tools / environment | Chrome |
+| Expected result | Metrics and account controls are available to admin only |
+| Pass/fail criteria | Features present and role-restricted |
+
+**Procedure:**
+
+1. Look for admin metrics and account management in the app.
+2. Confirm a member cannot reach them.
+
+> Expected to fail on the current build: REQ-010 is a later increment and not implemented.
+
+##### Test Case `ST-011` — Validation and error handling
+
+| Field | Details |
+|---|---|
+| Description | Bad input and failures produce clear errors, never crashes or leaks |
+| Requirements tested | REQ-011 |
+| Preconditions | Stack running |
+| Inputs / test data | Blank/null fields, non-JSON bodies, no token, expired token, unlisted origin; database container stopped |
+| Tools / environment | Chrome, dev tools, curl |
+| Expected result | 400/401/403 with JSON messages; "Database is unavailable" (503) when Postgres is down; no stack traces; unlisted origins get no CORS header |
+| Pass/fail criteria | No 500 from user input; no internal details exposed |
+
+**Procedure:**
+
+1. Submit blank and malformed input to login and customer forms.
+2. Call a data endpoint with no token and with a revoked token.
+3. Stop the `db` container and reload a data page.
 
 #### Test Case Template
 
@@ -971,6 +1195,8 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 - **Design:** A shell driver plus two SQL assertion files. The driver creates a throwaway database inside the existing Compose `db` container (`ice_track_c1_test`), applies `backend/db/init/*.sql` in order, runs `c1_assertions.sql`, applies the rollback from `backend/db/down/`, runs `c1_rollback_assertions.sql`, then re-applies the forward migration and re-runs the assertions to prove the round trip. The assertions are plain `DO` blocks that `raise exception` with the acceptance criterion named in the message, so a failure is self-describing and the files also run by hand under `psql` with no framework. The script refuses to drop any database whose name does not match `^ice_track_.*_test$`.
 - **Inputs/outputs:** Input — the SQL files under `backend/db/init/` and `backend/db/down/`, plus the two assertion files under `backend/db/verify/`. Output — a pass/fail line per acceptance criterion and a non-zero exit on the first failure; the scratch database is always dropped on exit.
 - **Implementation environment:** Docker Compose (`postgres:17-alpine`). Every script is piped into the container's `psql` over stdin with `ON_ERROR_STOP=1`, so no host `psql` is needed. The same assertions are reachable from pytest via `backend/tests/test_c1_schema.py`, skipped unless `TEST_DATABASE_URL` points at a throwaway database.
+- **Two harnesses:** `verify_c1_schema.sh` covers the C1 schema expansion (IT-007–IT-012) and `verify_c4_schema.sh` covers the C4 shipment migration (IT-013–IT-018). Run both from the repository root with `docker compose up -d db` running (`bash backend/db/verify/verify_c1_schema.sh`, then `bash backend/db/verify/verify_c4_schema.sh`). The README's "Schema changes and migrations" section documents the same commands.
+
 
 #### Test Tool Design Review / Inspection Notes *(Optional)*
 
@@ -988,25 +1214,103 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 
 ### 10.d. Test Results Report
 
+#### Build Under Test
+
+- Repository: https://github.com/aacayanan/cookies-n-cream, branch `main` at commit [FILL] (record the hash with `git rev-parse --short HEAD`), tested on [FILL: date].
+- The order-logic unit tests (UT-072–UT-080, `test_order_logic_unit.py`) live on branch `17-order-entry-lines-totals-inventory-reservation-status-limits-payment-dates` and count toward `main` only after that pull request is merged. State which build each result applies to.
+
+#### Summary of Testing Conducted
+
+| Test level | Executed | Passed | Failed | Notes |
+|---|---:|---:|---:|---|
+| Unit (pytest, offline) | [FILL: 218 on `main`; 242 once the order-logic tests are merged] | [FILL] | 0 | Two schema modules skipped (`test_c1_schema.py`, `test_c4_schema.py`) because they need a real Postgres; they pass when run separately |
+| Integration (IT-001–IT-018) | 18 | 16 | 2 | IT-005 and IT-006 failed on 10/29 as predicted (defects D-001, D-002); fixed in `61f872e`, live retest pending |
+| System (ST-001–ST-011) | 11 | [FILL] | [FILL] | Executed by [FILL: independent test team / team member]; ST-006 and ST-010 expected to fail (features not built) |
+
+
 #### Executed Tests and Results
 
 | Test ID | Requirement(s) | Execution date | Tester | Build/version | Result | Defect ID | Notes |
 |---|---|---|---|---|---|---|---|
-| ST-001 |  |  |  |  |  |  |  |
+| ST-001 | REQ-001, REQ-003 | [FILL] | [FILL] | [FILL] | [FILL] | [FILL] |  |
+| ST-002 | REQ-002, REQ-011 | [FILL] | [FILL] | [FILL] | [FILL] | [FILL] |  |
+| ST-003 | REQ-003, REQ-011 | [FILL] | [FILL] | [FILL] | [FILL] | [FILL] |  |
+| ST-004 | REQ-004 | [FILL] | [FILL] | [FILL] | [FILL] | [FILL] |  |
+| ST-005 | REQ-005, REQ-003 | [FILL] | [FILL] | [FILL] | [FILL] | [FILL] |  |
+| ST-006 | REQ-006, REQ-007 | [FILL] | [FILL] | [FILL] | [FILL: expected Fail] | D-006 | Order routes and UI not built (issue #17) |
+| ST-007 | REQ-007 | [FILL] | [FILL] | [FILL] | [FILL] | [FILL] |  |
+| ST-008 | REQ-008, REQ-003 | [FILL] | [FILL] | [FILL] | [FILL] | [FILL] |  |
+| ST-009 | REQ-009, REQ-008 | [FILL] | [FILL] | [FILL] | [FILL] | [FILL] | Ticket creation from loss/damage only |
+| ST-010 | REQ-010 | [FILL] | [FILL] | [FILL] | [FILL: expected Fail] | D-007 | Not implemented (later increment) |
+| ST-011 | REQ-011 | [FILL] | [FILL] | [FILL] | [FILL] | [FILL] |  |
+
+#### Defects Found During Actual Testing
+
+| Defect ID | Found by | Description                                                                                                                        | Severity | Status |
+|---|---|------------------------------------------------------------------------------------------------------------------------------------|---|---|
+| D-001 | IT-005, 10/29/26 | `GET /api/inventory` returned 500: code queried `Inventory`, the table is `inventory_items` (R-005)                                | 3 | Closed 11/22/26 (`61f872e`) |
+| D-002 | IT-006, 10/29/26 | Data endpoint accepted requests with no token (R-002)                                                                              | 1 | Closed 11/22/26 (token auth, `61f872e`); role checks closed 12/01/26 (B1) |
+| D-003 | C1 verification harness, 12/02/26 | Opening balance written directly to `quantity_on_hand` left ledger and counter disagreeing                                         | 2 | Closed 12/02/26 |
+| D-004 | C1 verification harness, 12/02/26 | Deactivation check made the rollback-then-re-apply round trip fail                                                                 | 3 | Closed 12/02/26 |
+| D-005 | Code review, 12/02/26 | `order_logic.py`: no cap on reservation restore, invalid action ignored before shipment, `"paid"` alone treated as shipped (R-012) | 3 | Open |
+| D-006 | `test_order_logic.py` / ST-006, 12/02/26 | `/api/orders` create, modify and cancel routes not implemented; route-level order tests fail (issue #17, R-010)                    | 1 | Open |
+| D-007 | ST-010 | Administrative metrics and account management not implemented (REQ-010)                                                            | 3 | Open (later increment) |
+| [FILL] | ST-xxx | Any new defect found in system testing                                                                                             | [FILL] | [FILL] |
 
 #### Defect Discovery Profile
 
 | Reporting period | New defects | Severity 1 | Severity 2 | Severity 3 | Severity 4 | Cumulative defects |
 |---|---:|---:|---:|---:|---:|---:|
-|  |  |  |  |  |  |  |
-
+| 10/29/26 | 2 | 1 | 0 | 1 | 0 | 2 |
+| 11/01–11/30/26 | 0 | 0 | 0 | 0 | 0 | 2 |
+| 12/01–12/02/26 | 5 | 1 | 1 | 3 | 0 | 7 |
+| [FILL: system test period] | [FILL] | [FILL] | [FILL] | [FILL] | [FILL] | [FILL] 
 #### Defect Closure Profile
 
 | Reporting period | Defects opened | Defects closed | Remaining open | Reopened | Average closure time |
 |---|---:|---:|---:|---:|---:|
-|  |  |  |  |  |  |
-
+| Reporting period | Defects opened | Defects closed | Remaining open | Reopened | Average closure time |
+|---|---:|---:|---:|---:|---|
+| 10/29/26 | 2 | 0 | 2 | 0 | n/a |
+| 11/01–11/30/26 | 0 | 2 (D-001, D-002) | 0 | 0 | 24 days |
+| 12/01–12/02/26 | 5 | 2 (D-003, D-004) | 3 (D-005, D-006, D-007) | 0 | 0 days |
+| [FILL: system test period] | [FILL] | [FILL] | [FILL] | [FILL] | [FILL] 
 ---
+
+### 10.e. Test Findings and Test Team Recommendations
+
+**Overall result:** [FILL: one sentence once system tests are run. Suggested if results match expectations: "Authentication, roles, customers and shipments pass testing; the order workflow is not built, so the system is not ready for release as a complete business application."]
+
+#### Findings
+
+- Authentication, invitations, role-based access, customers and shipments are implemented and pass offline unit tests and the real-database integration checks.
+- Both defects found by the first integration run (a table-name mismatch and unauthenticated data endpoints) were reproduced, fixed and covered by unit tests. A live retest against the database is still owed.
+- The schema verification harness caught two real defects during development, before any user could hit them.
+- The order module (REQ-006) has unit-tested business logic (`order_logic.py`, UT-072–UT-080, pending merge) but the only order route is the read-only `GET /api/orders`, so a user cannot enter, modify or cancel an order. Shipment testing therefore relies on the demo order from `seed_demo_shipment.py`.
+- Inventory is readable, but stock reservation on order entry depends on the missing order routes. Reservation consumption on shipment and ORD-014 shipping billing exist only as tested logic.
+- Trouble tickets exist only as records raised by a shipment loss/damage event; there is no ticket-management feature (REQ-009 partial).
+- Administrative metrics and account management (REQ-010) are not implemented.
+
+#### Priority 1 Defects and Other Release Blockers
+
+| ID | Issue | Why it blocks release |
+|---|---|---|
+| D-006 | No order entry API or UI (REQ-006, issue #17); `GET /api/orders` is read-only, with no create, modify or cancel route | Order entry is the system's central workflow; inventory reservation, shipment consumption and billing all depend on it |
+| R-010 | Reservation consumption and ORD-014 billing not wired into any route | Order totals, shipping charges and committed stock cannot be trusted until they are |
+| [FILL] | Any severity 1 defect found in system test | [FILL] |
+
+Open but not blocking: R-003 (session token kept in `localStorage`, hardening deferred), D-005 (three `order_logic.py` behaviors to decide), D-007 (REQ-010 not built), R-011 (interim rules in DEC-021/DEC-022 standing in for open decisions DEC-007/009/010/011).
+
+#### Recommendation
+
+**[FILL: Do not release / Release with known limitations].** Based on the evidence above, the test team recommends **not releasing the system as complete** until D-006 and R-010 are closed and ST-006 and ST-007 pass on a retest. The authentication, customer and shipment features could be released as a limited first increment only if the stakeholder explicitly accepts that orders cannot be entered.
+
+#### Next Steps (priority order)
+
+1. Build the order routes and UI using `order_logic.py`, wiring reservation consumption and ORD-014 billing.
+2. Retest ST-006 and ST-007, then run the full pytest suite and the schema harnesses.
+3. Retest IT-005 and IT-006 against the live database.
+4. Decide the three open `order_logic.py` behaviors (D-005) and record the decision.
 
 ## 11. Team Timesheets
 
@@ -1054,7 +1358,7 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 |---|---------------:|-----------------:|
 | Aaron Cayanan |             20 |               24 |
 | Marcos Munez |              7 |                8 |
-| Patricia Alfonso |              5 |               12 |
+| Patricia Alfonso |              9 |               16 |
 | Matthew Guiao |              0 |                1 |
 | Alex Ivaniuk |              3 |                4 |
 | Nicolas Reyasbautista |              1 |                4 |
