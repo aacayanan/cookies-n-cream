@@ -280,7 +280,7 @@ The following performance requirements are preliminary and may be refined during
 | REQ-006        | Order entry and order status management             | Application Software / User Process | Sprint 2                                                                | Critical            | Implemented (C3) |        |
 | REQ-007        | Inventory checking and updating                     | Application Software / User Process | Sprint 2                                                                | Critical            | Proposed    |        |
 | REQ-008        | Shipment tracking and activity logs                 | Application Software / User Process | Sprint 2                                                                | High                | Implemented (C4 + C3, 12/02/26) |        |
-| REQ-009        | Trouble-ticket creation and tracking                | Application Software / User Process | Sprint 3                                                                | High                | Proposed    |        |
+| REQ-009 | Trouble-ticket creation and tracking | Application Software / User Process | Sprint 3 | High | Implemented (C5, 12/02/26) | |
 | REQ-010        | Administrative metrics and account management       | Application Software                | Later increment                                                         | Medium              | Proposed    |        |
 | REQ-011        | Data validation, error handling, and basic security | Application Software                | Sprint 1 and later increments                                           | Critical            | In progress |        |
 #### Requirements Quality Discussion
@@ -1025,6 +1025,15 @@ Unlike the unit tests in 8.b (DB seam mocked, single endpoint in isolation), int
 | IT-018 | SQL ↔ Postgres (schema) | The C4 rollback restores the C1 shape | The migrated scratch database | harness steps 4–5 | The new tables, enums, columns, indexes and the retention trigger are gone; the global tracking-number constraint is back; the C1 objects are untouched; the C1 assertions still pass; the forward migration re-applies cleanly and the assertions pass again | REQ-011 |
 | IT-019 | SQL migrations ↔ Postgres (schema) | The C3 forward migration applies cleanly on top of the baseline, C1 and C4 | Scratch database `ice_track_c3_test` | `bash backend/db/verify/verify_c3_schema.sh` (steps 2–5) | The nine new `orders` columns, `inventory_reservations` and `order_payments` exist; the reservation and payment constraints hold; the rollback restores the C4 shape and the migration re-applies (ORD-010/015) | REQ-006 |
 | IT-020 | Flask API ↔ Postgres (concurrency) | Two simultaneous reservations cannot both consume the same available stock | An item with 10 on hand; two threads reserving 7 each | `test_c3_concurrency.py` with `TEST_DATABASE_URL` | Exactly one reservation succeeds; `quantity_committed` = 7 and `quantity_available` = 3 (ORD-010) | REQ-006, REQ-007 |
+| IT-021 | React ↔ Flask ↔ Postgres | Verify internal ticket creation | Admin account | Manually create an internal ticket | Ticket is saved with the employee as the reporter | REQ-009, TKT-001/002/008 |
+| IT-022 | React ↔ Flask ↔ Postgres | Verify customer-facing ticket creation | Harbor Creamery customer | Create a customer-facing ticket | Customer is identified as the reporter instead of the operator | REQ-009, TKT-003 |
+| IT-023 | Trouble ticket lifecycle | Verify status transitions | Existing open ticket | Change status to Being worked, then Closed, and enter resolution | Status, resolution, and resolved date are saved | REQ-009, TKT-004 |
+| IT-024 | Trouble ticket query | Verify search and filtering | Multiple tickets with different values | Filter by customer, problem type, status, reported date, and resolved date | Only matching tickets are returned | REQ-009, TKT-009 |
+| IT-025 | Problem guide ↔ Trouble tickets | Verify typical problems and recommended actions | Admin account | Create a typical problem and two recommended actions | Problem and associated actions appear during ticket creation | REQ-009, TKT-005/006 |
+| IT-026 | Order entry ↔ Trouble tickets | Verify shortage ticket generation | Product with 60 available cases | Attempt to order 61 cases and request a trouble ticket | Ticket is generated with customer and shortage details | ORD-011, TKT-007 |
+| IT-027 | Inventory ↔ Trouble tickets | Verify automatic spoilage ticket generation | Chocolate Quart Case | Remove 5 cases using the spoilage disposition | Trouble ticket is automatically generated and linked to inventory | INV-009, TKT-007 |
+| IT-028 | Shipment tracking ↔ Trouble tickets | Verify automatic shipment damage ticket generation | Existing sample shipment | Record a damaged shipment box with a $100 cost | Trouble ticket is automatically generated and linked to the shipment and order | SHP-009, TKT-007 |
+| IT-029 | Docker ↔ Postgres ↔ Application | Verify data persistence | Previously created test records | Restart Docker containers and sign back in | Tickets, resolutions, problem lists, and inventory changes persist | REQ-009, REQ-011 |
 
 **Sequencing:** IT-001 → IT-002 establish the backend against the test instance; IT-003 → IT-004 add the UI layer on top; IT-005 and IT-006 are independent checks that gate the inventory fix (R-005) and API authentication work (R-002) respectively. **IT-007–IT-012** (added 12/02/26 with ticket C1) and **IT-013–IT-020** (C4 and C3) are independent of the rest: they exercise the schema directly against a scratch database in the Compose `db` container and need neither the backend nor the frontend running. IT-020 additionally exercises the reservation predicate under real concurrency.
 
@@ -1074,7 +1083,22 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 | IT-019 | C3 (`17-order-entry-…`) | 12/02/26 | Aaron | The C3 migration applied cleanly on top of the baseline, C1 and C4; the nine new `orders` columns, `inventory_reservations`, `order_payments` and the `reservation_status` enum were present; the reservation/payment constraints held; the rollback restored the C4 shape and the migration re-applied — as expected | Pass | — | — |
 | IT-020 | C3 (`17-order-entry-…`) | 12/02/26 | Aaron | Two concurrent 7-unit reservations against 10 available: exactly one succeeded; `quantity_committed` ended at 7 and `quantity_available` at 3 — as expected | Pass | — | — |
 
+
 **Two defects the harness caught during development**, both fixed before the ticket was closed: an opening balance written directly to `inventory_items.quantity_on_hand` left the ledger and the counter disagreeing (the opening balance has to be a `receipt` movement), and the deactivation check was written in the direction "inactive implies a deactivation timestamp", which made the rollback-then-re-apply round trip fail.
+
+**Manual integration testing (12/02/26, ticket C5 — Trouble Ticket Management):** Nico performed end-to-end manual testing through Chrome against the locally hosted PostgreSQL database using Docker Compose. Testing covered internal and customer-facing ticket creation, lifecycle transitions, filtering, administrator-maintained problem lists, recommended actions, cross-module ticket generation, and database persistence.
+
+| Test ID | Build/version | Execution date | Tester | Actual result | Pass/fail | Defect ID | Retest result |
+|---|---|---|---|---|---|---|:---:|---|---|
+| IT-021 | C5 (`Nico`) | 12/02/26 | Nico | Successfully created internal ticket #1 with Dev Admin as the reporter and no associated customer. | Pass | — | — |
+| IT-022 | C5 (`Nico`) | 12/02/26 | Nico | Successfully created customer-facing ticket #2 with Harbor Creamery identified as the reporting customer. | Pass | — | — |
+| IT-023 | C5 (`Nico`) | 12/02/26 | Nico | Verified ticket lifecycle transitions, resolution text, and resolved date. | Pass | — | — |
+| IT-024 | C5 (`Nico`) | 12/02/26 | Nico | Verified individual and combined filters by customer, problem type, status, reported date, and resolved date. | Pass | — | — |
+| IT-025 | C5 (`Nico`) | 12/02/26 | Nico | Created Damaged Shipment as a typical problem and added two recommended actions. Both actions appeared when selecting the problem during ticket creation. | Pass | — | — |
+| IT-026 | C5 (`Nico`) | 12/02/26 | Nico | Requested 61 Chocolate Quart Cases with only 60 available. The system displayed the shortage and expected receipt date. Ticket #4 was generated upon request with the correct customer and quantities. | Pass | — | — |
+| IT-027 | C5 (`Nico`) | 12/02/26 | Nico | Removed 5 Chocolate Quart Cases due to spoilage. Ticket #5 was automatically generated with the inventory reference, reporter, quantity, and description. | Pass | — | — |
+| IT-028 | C5 (`Nico`) | 12/02/26 | Nico | Recorded shipment damage with a cost of $100. Ticket #6 was automatically generated with references to the original order and shipment. | Pass | — | — |
+| IT-029 | C5 (`Nico`) | 12/02/26 | Nico | Restarted the Docker containers and verified that previously created tickets and application data persisted. | Pass | — | — |
 
 ---
 
@@ -1255,7 +1279,8 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 | 12/02 | Aaron | 1.5 / 1.6 | Implemented ticket C4 — Shipment tracking (estimated 4–6 h): the schema migration (regions, the org-scoped shipping catalogue, boxes, loss/damage, reshipment, the destination snapshot and the retention trigger) with its rollback and DB-backed verification harness; the org-scoped shipment API with its SHP-007 filters, boxes, activity history, the lost/damage record and its trouble ticket, the shipping options, the three shipment-status reports and the GEN-030 address freeze; the wired shipment pages, the shipment reports and the admin shipping settings; 218 pytest cases pass offline; recorded DEC-021/DEC-022 and updated this notebook; opened issue #34 for the two criteria C3 must complete | 5 | GitHub PR #33 — `backend/db/init/03_20261202_c4_shipments.sql`, `backend/app.py`, `backend/shipment_logic.py`, `frontend/src/pages/Shipment*.jsx` |
 | 12/02 | Aaron | 1.5 | Implemented ticket C3 — Order entry (estimated 3–5 h): the `04` schema migration (order dates, shipping type, server totals, payment columns, `inventory_reservations`, `order_payments`) with its rollback and verification harness; the order API (create with server-side totals and atomic reservation, list/detail, modify, cancel, payments, availability, shortage ticket) with the ORD-012 status limits, GEN-028 customer gate, ORD-014 post-shipment billing and ORD-015 payment sync; the C4 handoff (shipments consume reservations, `GET /api/orders` widened while keeping the shipment form's shape); the wired Orders list/new/detail pages; 291 pytest cases pass offline plus the real-Postgres concurrency test; recorded DEC-023 and updated this notebook | 4 | GitHub PR #36 — `backend/db/init/04_20261202_c3_orders.sql`, `backend/app.py`, `backend/order_logic.py`, `frontend/src/pages/Order*.jsx` |
 | 12/02 | Nico | 1.8 / 1.6 | Completed Ticket #30 — database schema documentation and ER diagrams. Completed Ticket #19 (C5) — trouble ticket management, database migrations, ticket lifecycle, search and filtering, recommended actions, cross-module integration, and manual acceptance testing. | 6 | [Issue #30](https://github.com/aacayanan/cookies-n-cream/issues/30), [Issue #19](https://github.com/aacayanan/cookies-n-cream/issues/19) |
-| **Total** | | | | **63** | |
+| 12/03 | Nico | 1.7 / 1.8 | Updated Ticket #30 database documentation and current ER diagram to reflect all nine SQL migrations, including 32 tables and 81 foreign-key relationships. Updated the Project Notebook with manual integration test cases IT-021–IT-029 in Section 8.e (Integration Test Plan) and Section 8.g (Integration Test / Retest Results). Updated REQ-009 to Implemented in Section 6.b (Requirements Analysis). | 2 | `docs/database/schema-overview.md`, `docs/database/erDiagramCurrent.png`, `meeting-notes/Project_Notebook.md` |
+| **Total** | | | | **65** | |
 
 ## Hours by Team Member
 
@@ -1266,8 +1291,8 @@ First execution **10/29/26** on build `c568b28`, tester Aaron, against the local
 | Patricia Alfonso | 4 | 7 |
 | Matthew Guiao | 0 | 1 |
 | Alex Ivaniuk | 3 | 4 |
-| Nicolas Reyasbautista | 7 | 10 |
-| **Total** | **50** | **63** |
+| Nicolas Reyasbautista | 9 | 12 |
+| **Total** | **52** | **65** |
 
 
 ---
