@@ -77,3 +77,62 @@ export function formatPeriodLabel(periodStart, period) {
   }
   return `Week of ${date.toLocaleDateString("en-US")}`;
 }
+
+// --- Trouble ticket statistics and export (TKT-010/011/012/013) --------------
+
+function withQuery(path, params) {
+  const query = new URLSearchParams(
+    Object.entries(params).filter(([, value]) => value),
+  ).toString();
+  return query ? `${path}?${query}` : path;
+}
+
+export async function getOpenTicketSummary() {
+  const body = await request("/api/reports/tickets/open-summary");
+  return body?.data ?? null;
+}
+
+// filters: { period, from, to }
+export async function getTicketProblems(filters = {}) {
+  const body = await request(
+    withQuery("/api/reports/tickets/problems", filters),
+  );
+  return body?.data ?? null;
+}
+
+// filters: { from, to }
+export async function getTicketDailyStatus(filters = {}) {
+  const body = await request(
+    withQuery("/api/reports/tickets/daily-status", filters),
+  );
+  return body?.data ?? null;
+}
+
+// Download the ticket query as a CSV file (TKT-013). `filters` are the same
+// query-string filters the Trouble tickets list uses. The request carries the
+// session token, so it is fetched and saved rather than opened as a link.
+export async function downloadTicketsCsv(filters = {}) {
+  const response = await apiFetch(
+    withQuery("/api/reports/tickets/export.csv", filters),
+  );
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new Error(body?.error || "Unable to export tickets");
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `trouble-tickets-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+export const TICKET_PRIORITY_LABELS = {
+  urgent: "Urgent",
+  high: "High",
+  medium: "Medium",
+  low: "Low",
+};

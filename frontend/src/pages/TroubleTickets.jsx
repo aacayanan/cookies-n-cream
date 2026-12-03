@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { currentUser } from "@/lib/auth";
 import { listCustomers } from "@/lib/customers-api";
 import { ticketRequest } from "@/lib/tickets-api";
+import { downloadTicketsCsv } from "@/lib/reports-api";
 
 const statuses = { open: "Open", in_progress: "Being worked", closed: "Closed" };
 const modules = {
@@ -416,6 +417,13 @@ export default function TroubleTickets() {
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold tracking-tight">Trouble tickets</h1>
         <div className="flex gap-2">
+          {/* TKT-013 (C6): export exactly the tickets the filters below select. */}
+          <Button
+            type="button" variant="outline"
+            onClick={() => downloadTicketsCsv(filters).catch((failure) => setListError(failure.message))}
+          >
+            Export CSV
+          </Button>
           <Button type="button" variant="outline" aria-expanded={guideOpen} onClick={() => setGuideOpen(!guideOpen)}>Problem guide</Button>
           <Button type="button" onClick={() => startTicket()}>New ticket</Button>
         </div>
