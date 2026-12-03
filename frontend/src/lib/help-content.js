@@ -61,6 +61,10 @@ export const FIELD_HELP = {
     required: false,
     text: "ZIP or postal code for the shipping address.",
   },
+  "customer.region_id": {
+    required: false,
+    text: "Shipping region for this address. It decides which shipping options apply to the destination.",
+  },
   "customer.billing_line_1": {
     required: true,
     text: "Street address invoices are sent to. Required only when billing differs from shipping.",

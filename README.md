@@ -107,6 +107,25 @@ http://127.0.0.1:5000
 | POST | `/api/customers` | Creates a customer (admin only) | Yes |
 | PUT | `/api/customers/<id>` | Updates a customer and its addresses (admin only) | Yes |
 | DELETE | `/api/customers/<id>` | Deletes a customer (admin only; 409 when orders reference it) | Yes |
+| GET | `/api/orders` | Lists the organization's orders with their lines (a read-only enabler for shipment creation) | Yes |
+| GET | `/api/shipments` | Lists the organization's shipments; filters for customer, city, address, status and dates | Yes |
+| GET | `/api/shipments/<id>` | One shipment with its boxes, activity history and loss/damage records | Yes |
+| POST | `/api/shipments` | Creates a shipment with its boxes (admin only) | Yes |
+| PUT | `/api/shipments/<id>` | Updates a shipment's status and details | Yes |
+| POST | `/api/shipments/<id>/events` | Appends an entry to the shipment's activity history | Yes |
+| POST | `/api/shipments/<id>/loss-damage` | Records a lost or damaged box and opens a trouble ticket (admin only) | Yes |
+| GET | `/api/shipping/regions` | Lists the destination regions (global; every role may read) | Yes |
+| POST/PUT/DELETE | `/api/shipping/regions` | Maintains the destination regions (admin only) | Yes |
+| GET | `/api/shipping/methods` | Lists the organization's shipping methods | Yes |
+| POST/PUT/DELETE | `/api/shipping/methods` | Maintains the shipping methods (admin only) | Yes |
+| GET | `/api/shipping/vendors` | Lists the organization's shipping vendors | Yes |
+| POST/PUT/DELETE | `/api/shipping/vendors` | Maintains the shipping vendors (admin only) | Yes |
+| GET | `/api/shipping/rates` | Lists the organization's shipping rates | Yes |
+| POST/PUT/DELETE | `/api/shipping/rates` | Maintains the shipping rates (admin only) | Yes |
+| GET | `/api/shipping/options` | The methods and authorized vendors valid for a destination region | Yes |
+| GET | `/api/reports/shipments/ready-to-ship` | Shipment-status report: active orders ready for shipment | Yes |
+| GET | `/api/reports/shipments/shipped-not-delivered` | Shipment-status report: active orders shipped but not delivered | Yes |
+| GET | `/api/reports/shipments/lost-damaged` | Lost and damaged shipments in a period, with totals | Yes |
 
 Customer records are scoped to the caller's organization: both roles can read,
 and admins can create/update/delete. Each customer has a status (`preferred`,
@@ -114,6 +133,32 @@ and admins can create/update/delete. Each customer has a status (`preferred`,
 (ORD-012), plus separate shipping and billing addresses. Name search accepts
 `*` (any run of characters) and `?` (exactly one); a literal `%` or `_` is
 matched as text.
+
+Shipments are scoped to the caller's organization the same way. Every role
+may read a shipment, its boxes and its activity history; admins create
+shipments, record lost or damaged boxes and maintain the shipping catalogue,
+while members may only acknowledge a shipment (set it `delivered` or `delayed`)
+or add a note to its history. Each box records its own shipping method and
+vendor, and the shipping cost is always derived from the maintained rate for
+that method, vendor and region — a client-supplied cost is ignored. A
+customer's shipping address cannot be changed once the customer has a
+shipment, so a shipped destination is never rewritten.
+
+The shipping catalogue is maintained by admins: `regions` is global geography,
+while methods, vendors and rates belong to the organization. A vendor is only
+offered for a method when their shipping types agree and a rate exists for
+the destination region.
+
+Shipment status information is retained until 30 days past the later of full
+delivery and receipt of payment; a database trigger refuses the deletion
+before then, and the API answers with a `409` rather than a `500`.
+
+**Two C4 acceptance criteria are blocked on C3** (order entry and
+reservations), which is not built yet: consuming order reservations when a
+partial shipment is created, and billing shipping charges already incurred
+when a shipped order is modified or cancelled (ORD-014). The data both need
+ships now — the shipped quantity per order line and the rate-derived shipping
+cost — so C3 can consume it without redesigning the model. See DEC-021.
 
 Test the health endpoint:
 
@@ -169,14 +214,14 @@ an existing database is a manual step:
 
 ```bash
 docker compose exec -T db psql -U ice_track -d ice_track -v ON_ERROR_STOP=1 -f - \
-  < backend/db/init/02_20261202_c1_schema_expansion.sql
+  < backend/db/init/03_20261202_c4_shipments.sql
 ```
 
 Rolling back:
 
 ```bash
 docker compose exec -T db psql -U ice_track -d ice_track -v ON_ERROR_STOP=1 -f - \
-  < backend/db/down/02_20261202_c1_schema_expansion.down.sql
+  < backend/db/down/03_20261202_c4_shipments.down.sql
 ```
 
 Resetting the database from scratch (drops all data, then re-applies every
@@ -188,11 +233,21 @@ docker compose up -d db
 docker compose exec backend python db/seed_dev.py
 ```
 
+The dev seed also creates the shipping catalogue — the regions, methods,
+vendors and rates the shipment screens need. `seed_demo_shipment.py` adds an
+opt-in demo order and shipment, so the module can be exercised end to end
+before order entry exists:
+
+```bash
+docker compose exec backend python db/seed_demo_shipment.py
+```
+
 Verifying the schema against a real Postgres — the harness creates and drops
 its own scratch database, so the development database is untouched:
 
 ```bash
 bash backend/db/verify/verify_c1_schema.sh
+bash backend/db/verify/verify_c4_schema.sh
 ```
 
 `backend/db/init/README.md` has the full convention, including the rules the
@@ -255,6 +310,36 @@ Stop the containers:
 ```bash
 docker compose down
 ```
+
+## Trying the Shipment Module (C4)
+
+The shipment module needs the C4 migration and seed data. On a fresh volume the
+migration applies automatically; on an existing volume, apply it by hand (see
+[Schema changes and migrations](#schema-changes-and-migrations)).
+
+```bash
+docker compose exec backend python db/seed_dev.py            # admin + shipping catalogue
+docker compose exec backend python db/seed_demo_shipment.py  # demo customer/order/shipment
+```
+
+Sign in as the seeded admin (`admin@dev.local` / `dev-admin-123` by default, both
+overridable through `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`) and walk the module:
+
+| # | Where | What to check |
+|---|---|---|
+| 1 | **Shipping settings** (`/shipping-settings`, admin only) | The four tabs (Regions, Methods, Vendors, Rates) load. Add, edit and delete an entry. Deleting a method or vendor that a shipment uses returns a 409 "in use" message. Members do not see the page in the sidebar and are refused by the API. |
+| 2 | **Customers → a customer → Edit** | Each address has a **Region** select fed by the global region list. Save and reload; the region persists. |
+| 3 | **Shipments → New shipment** | Pick an order. Its lines show the quantity still unshipped. Choose a destination region, then add a box: only methods and authorized vendors valid for that region are offered, each with its rate and vendor rating. The shipping cost updates from the rate — typing a cost in the request is ignored. |
+| 4 | **Shipment detail** | The box table shows the box number, method, vendor and cost. Change the status (admin) and watch the **activity history** grow (NB-004). A member may only move a shipment to *delivered* or *delayed* and add a note. |
+| 5 | **Shipment detail → Record loss/damage** | Enter a problem type, description, vendor and cost. The record appears with a linked **trouble ticket** in the trouble-ticket module. |
+| 6 | **Shipment detail → reshipment** | Create a reshipment from a lost shipment; the new shipment points back at the original. |
+| 7 | **Customers → edit the shipped customer's shipping address** | The save is refused with 409 until the address matches what shipped (GEN-030). Billing-address and non-address edits still save. |
+| 8 | **Shipment detail → delete inside the retention window** | Refused ("retained for 30 days after delivery and payment"). A shipment with a null delivery or payment milestone is never released. |
+| 9 | **Shipments → Reports** | *Ready to ship*, *Shipped not delivered* (with a shipped-date range) and *Lost / damaged* (with a period) all render. A reversed date range is a 400. |
+
+The same paths are covered offline by `backend/tests/test_shipments.py`,
+`test_shipping_catalog.py` and `test_reports_shipments.py`, and against a real
+Postgres by `backend/db/verify/verify_c4_schema.sh`.
 
 ## Team Git Workflow
 
