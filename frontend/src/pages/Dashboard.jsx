@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   AlertTriangle,
@@ -8,7 +8,6 @@ import {
   LifeBuoy,
   MapPin,
   Package,
-  PackageCheck,
   Plus,
   Receipt,
   ShoppingCart,
@@ -20,12 +19,13 @@ import {
   Card,
   CardAction,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
 import { StatusPill } from "@/components/StatusPill";
+import TrendChart from "@/components/TrendChart";
 import { isAdmin } from "@/lib/auth";
+import { changeFrom } from "@/lib/chart";
 import { getDashboard } from "@/lib/dashboard-api";
 import { formatMoney, formatStatus } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -33,11 +33,9 @@ import { cn } from "@/lib/utils";
 // Icon resolution lives here so the data module stays plain serializable data.
 const KPI_ICONS = {
   "open-orders": ShoppingCart,
-  "ready-to-ship": PackageCheck,
   "in-transit": Truck,
   "low-stock": Boxes,
   "open-tickets": LifeBuoy,
-  "overdue-invoices": Receipt,
 };
 
 const ACTION_ICONS = {
@@ -50,7 +48,7 @@ const ACTION_ICONS = {
 };
 
 // KPI tiles whose value turns red when non-zero.
-const CRITICAL_KPI_IDS = new Set(["low-stock", "overdue-invoices"]);
+const CRITICAL_KPI_IDS = new Set(["low-stock", "open-tickets"]);
 
 // `countKey` is a field in the backend's `counts` block; `hint` may read the
 // other counts too (the ticket hint reports the urgent subset).
@@ -59,25 +57,19 @@ const KPI_DEFS = [
     id: "open-orders",
     label: "Open orders",
     countKey: "open_orders",
-    hint: "pending through ready to ship",
-  },
-  {
-    id: "ready-to-ship",
-    label: "Ready for shipment",
-    countKey: "ready_to_ship",
-    hint: "packed, awaiting pickup",
+    hint: "Pending through ready to ship",
   },
   {
     id: "in-transit",
     label: "Shipments in transit",
     countKey: "in_transit",
-    hint: "including delayed",
+    hint: "Including delayed",
   },
   {
     id: "low-stock",
-    label: "Low-stock inventory",
+    label: "Low-stock items",
     countKey: "low_stock",
-    hint: "at or below reorder level",
+    hint: "At or below reorder level",
   },
   {
     id: "open-tickets",
@@ -86,13 +78,7 @@ const KPI_DEFS = [
     hint: (counts) =>
       counts.urgent_open_tickets > 0
         ? `${counts.urgent_open_tickets} urgent`
-        : "none urgent",
-  },
-  {
-    id: "overdue-invoices",
-    label: "Overdue invoices",
-    countKey: "overdue_invoices",
-    hint: "past due",
+        : "None urgent",
   },
 ];
 
@@ -131,6 +117,17 @@ const QUICK_ACTIONS = [
     to: "/reports",
     icon: "bar-chart",
   },
+];
+
+const RANGES = [
+  { value: "7d", label: "7 days", days: 7 },
+  { value: "30d", label: "30 days", days: 30 },
+  { value: "90d", label: "90 days", days: 90 },
+];
+
+const METRIC_DEFS = [
+  { id: "orders", label: "Orders" },
+  { id: "revenue", label: "Revenue" },
 ];
 
 function plural(count, singular, pluralForm = `${singular}s`) {
@@ -202,25 +199,67 @@ function KpiTile({ id, label, value, hint }) {
   const alerting = CRITICAL_KPI_IDS.has(id) && value > 0;
 
   return (
-    <Card size="sm" className="gap-2">
-      <CardHeader>
-        <CardDescription>{label}</CardDescription>
-        <CardAction>
-          <Icon className="size-4 text-muted-foreground" aria-hidden="true" />
-        </CardAction>
-      </CardHeader>
-      <CardContent>
-        <div
-          className={cn(
-            "text-2xl font-semibold tracking-tight tabular-nums",
-            alerting && "text-destructive",
-          )}
-        >
-          {value}
+    <Card size="sm" className="gap-0">
+      <CardContent className="flex flex-col gap-4">
+        <div className="flex items-start justify-between gap-3">
+          <p className="text-sm text-muted-foreground">{label}</p>
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border text-muted-foreground">
+            <Icon className="size-4" aria-hidden="true" />
+          </span>
         </div>
-        <p className="mt-1 text-xs text-muted-foreground">{hint}</p>
+        <div>
+          <p
+            className={cn(
+              "text-3xl leading-none font-semibold tracking-tight",
+              alerting && "text-destructive",
+            )}
+          >
+            {value}
+          </p>
+          <p className="mt-2 text-xs text-muted-foreground">{hint}</p>
+        </div>
       </CardContent>
     </Card>
+  );
+}
+
+function ChangeChip({ change }) {
+  return (
+    <span
+      className={cn(
+        "font-medium",
+        change.direction === "down" ? "text-destructive" : "text-foreground",
+      )}
+    >
+      {change.label}
+    </span>
+  );
+}
+
+const PAYMENT_LABELS = {
+  paid: "Paid",
+  partial: "Partial",
+  unpaid: "Unpaid",
+};
+
+// Payment state is the server's read of amount paid against the order total;
+// only a settled order is neutral, anything outstanding is red.
+function PaymentPill({ status }) {
+  if (!PAYMENT_LABELS[status]) {
+    return <span className="text-muted-foreground">—</span>;
+  }
+  const settled = status === "paid";
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-medium",
+        settled
+          ? "border-border bg-muted text-muted-foreground"
+          : "border-destructive/30 bg-destructive/10 text-destructive",
+      )}
+    >
+      {PAYMENT_LABELS[status]}
+    </span>
   );
 }
 
@@ -256,15 +295,24 @@ function Dashboard() {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [range, setRange] = useState("30d");
+  const [metric, setMetric] = useState("orders");
+  const loadedOnce = useRef(false);
   const admin = isAdmin();
 
   useEffect(() => {
     let ignore = false;
-    getDashboard()
+    // A range change keeps the previous frame on screen at reduced opacity
+    // instead of flashing the loading state.
+    if (loadedOnce.current) setRefreshing(true);
+    else setLoading(true);
+    getDashboard({ range })
       .then((payload) => {
         if (ignore) return;
         setData(payload);
         setError("");
+        loadedOnce.current = true;
       })
       .catch((failure) => {
         if (ignore) return;
@@ -273,26 +321,51 @@ function Dashboard() {
         );
       })
       .finally(() => {
-        if (!ignore) setLoading(false);
+        if (ignore) return;
+        setLoading(false);
+        setRefreshing(false);
       });
     return () => {
       ignore = true;
     };
-  }, []);
+  }, [range]);
 
   const counts = data?.counts ?? {};
   const alerts = data ? buildAlerts(counts) : [];
   const actions = QUICK_ACTIONS.filter(
     (action) => !action.adminOnly || admin,
   );
+  const trend = data?.trend ?? null;
+  const rangeDef = RANGES.find((option) => option.value === range) ?? RANGES[1];
+  const totals = trend?.totals ?? { orders: 0, revenue: 0 };
+  const previous = trend?.previous ?? { orders: 0, revenue: 0 };
 
   return (
     <div>
-      <h1 className="text-2xl font-semibold tracking-tight">Dashboard</h1>
-      <p className="mt-2 text-sm text-muted-foreground">
-        A live overview of orders, shipments, inventory, and trouble tickets for
-        your organization.
-      </p>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Dashboard</h1>
+          <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
+            A live overview of orders, shipments, inventory, and trouble tickets
+            for your organization.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {actions.map((action) => {
+            const Icon = ACTION_ICONS[action.icon];
+            return (
+              <Link
+                key={action.id}
+                to={action.to}
+                className={buttonVariants({ variant: "outline", size: "sm" })}
+              >
+                <Icon aria-hidden="true" />
+                {action.label}
+              </Link>
+            );
+          })}
+        </div>
+      </div>
 
       {error && (
         <p className="mt-4 text-sm font-medium text-destructive" role="alert">
@@ -305,10 +378,10 @@ function Dashboard() {
 
       {data && (
         <>
-          {/* KPI tiles: 2 across on mobile → 3 → 6 on wide screens */}
+          {/* KPI tiles: 2 across on mobile, 4 on wide screens */}
           <section
             aria-label="Key metrics"
-            className="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-6"
+            className="mt-6 grid grid-cols-2 gap-4 xl:grid-cols-4"
           >
             {KPI_DEFS.map(({ countKey, hint, ...kpi }) => {
               const value = counts[countKey] ?? 0;
@@ -323,79 +396,215 @@ function Dashboard() {
             })}
           </section>
 
-          {/* Two columns: quick actions + recent activity | alerts rail */}
+          {/* Chart + recent activity | alerts rail */}
           <div className="mt-6 grid gap-6 xl:grid-cols-3">
             <div className="min-w-0 space-y-6 xl:col-span-2">
               <Card>
                 <CardHeader className="border-b border-border pb-4">
-                  <CardTitle>Quick actions</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                    {actions.map((action) => {
-                      const Icon = ACTION_ICONS[action.icon];
-                      return (
-                        <Link
-                          key={action.id}
-                          to={action.to}
+                  <CardTitle className="flex items-center gap-2">
+                    <BarChart3
+                      className="size-4 text-muted-foreground"
+                      aria-hidden="true"
+                    />
+                    Order overview
+                  </CardTitle>
+                  <CardAction>
+                    <div
+                      role="group"
+                      aria-label="Date range"
+                      className="flex rounded-lg border border-border p-0.5"
+                    >
+                      {RANGES.map((option) => (
+                        <button
+                          key={option.value}
+                          type="button"
+                          onClick={() => setRange(option.value)}
+                          aria-pressed={range === option.value}
                           className={cn(
-                            buttonVariants({ variant: "outline" }),
-                            "w-full justify-start gap-2",
+                            "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                            range === option.value
+                              ? "bg-muted text-foreground"
+                              : "text-muted-foreground hover:text-foreground",
                           )}
                         >
-                          <Icon aria-hidden="true" />
-                          {action.label}
-                        </Link>
-                      );
-                    })}
-                  </div>
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader className="border-b border-border pb-4">
-                  <CardTitle>Recent orders</CardTitle>
-                  <CardAction>
-                    <SectionLink to="/orders">View all</SectionLink>
+                          {option.label}
+                        </button>
+                      ))}
+                    </div>
                   </CardAction>
                 </CardHeader>
-                <CardContent>
-                  {data.recent_orders.length === 0 ? (
-                    <EmptyRow>No orders yet.</EmptyRow>
-                  ) : (
-                    <ul className="divide-y divide-border">
-                      {data.recent_orders.map((order) => (
-                        <li
-                          key={order.id}
-                          className="flex items-center justify-between gap-3 py-2.5 first:pt-0"
+                <CardContent
+                  className={cn(refreshing && "opacity-60 transition-opacity")}
+                >
+                  <div className="flex flex-wrap items-end justify-between gap-4">
+                    <div className="flex flex-wrap gap-8">
+                      <div>
+                        <p className="text-xs text-muted-foreground">
+                          Orders created
+                        </p>
+                        <p className="mt-1 text-2xl font-semibold tracking-tight">
+                          {totals.orders}
+                        </p>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          <ChangeChip
+                            change={changeFrom(
+                              totals.orders,
+                              previous.orders,
+                            )}
+                          />{" "}
+                          vs previous {rangeDef.days} days
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-muted-foreground">
+                          Revenue received
+                        </p>
+                        <p className="mt-1 text-2xl font-semibold tracking-tight">
+                          {formatMoney(totals.revenue)}
+                        </p>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          <ChangeChip
+                            change={changeFrom(
+                              totals.revenue,
+                              previous.revenue,
+                            )}
+                          />{" "}
+                          vs previous {rangeDef.days} days
+                        </p>
+                      </div>
+                    </div>
+                    <div
+                      role="group"
+                      aria-label="Chart metric"
+                      className="flex rounded-lg border border-border p-0.5"
+                    >
+                      {METRIC_DEFS.map((option) => (
+                        <button
+                          key={option.id}
+                          type="button"
+                          onClick={() => setMetric(option.id)}
+                          aria-pressed={metric === option.id}
+                          className={cn(
+                            "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                            metric === option.id
+                              ? "bg-muted text-foreground"
+                              : "text-muted-foreground hover:text-foreground",
+                          )}
                         >
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-medium">
-                              #{order.order_number}
-                            </p>
-                            <p className="truncate text-xs text-muted-foreground">
-                              {order.customer_name}
-                            </p>
-                          </div>
-                          <div className="flex shrink-0 items-center gap-3">
-                            <span className="text-sm tabular-nums">
-                              {formatMoney(order.total_amount)}
-                            </span>
-                            <StatusPill status={order.status} />
-                            <span className="text-xs whitespace-nowrap text-muted-foreground">
-                              {formatDate(order.created_at)}
-                            </span>
-                          </div>
-                        </li>
+                          {option.label}
+                        </button>
                       ))}
-                    </ul>
+                    </div>
+                  </div>
+                  {trend ? (
+                    <div className="mt-4">
+                      <TrendChart
+                        points={trend.points}
+                        metric={metric}
+                        rangeLabel={`the last ${rangeDef.days} days`}
+                      />
+                    </div>
+                  ) : (
+                    <EmptyRow>No trend data available.</EmptyRow>
                   )}
                 </CardContent>
               </Card>
 
               <Card>
                 <CardHeader className="border-b border-border pb-4">
-                  <CardTitle>Recent shipments</CardTitle>
+                  <CardTitle className="flex items-center gap-2">
+                    <Receipt
+                      className="size-4 text-muted-foreground"
+                      aria-hidden="true"
+                    />
+                    Recent orders
+                  </CardTitle>
+                  <CardAction>
+                    <SectionLink to="/orders">View all orders</SectionLink>
+                  </CardAction>
+                </CardHeader>
+                <CardContent>
+                  {data.recent_orders.length === 0 ? (
+                    <EmptyRow>No orders yet.</EmptyRow>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-sm">
+                        <thead>
+                          <tr className="border-b border-border text-left text-xs text-muted-foreground">
+                            <th className="py-2 pr-4 font-medium">Order</th>
+                            <th className="py-2 pr-4 font-medium">Customer</th>
+                            <th className="py-2 pr-4 text-right font-medium">
+                              Qty
+                            </th>
+                            <th className="py-2 pr-4 font-medium">Status</th>
+                            <th className="py-2 pr-4 font-medium">Payment</th>
+                            <th className="py-2 pr-4 text-right font-medium">
+                              Total
+                            </th>
+                            <th className="py-2 text-right font-medium">
+                              Placed
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {data.recent_orders.map((order) => (
+                            <tr
+                              key={order.id}
+                              className="border-b border-border last:border-0"
+                            >
+                              <td className="py-3 pr-4 font-medium whitespace-nowrap">
+                                <Link
+                                  to={`/orders/${order.id}`}
+                                  className="underline-offset-4 hover:underline"
+                                >
+                                  #{order.order_number}
+                                </Link>
+                              </td>
+                              <td className="py-3 pr-4">
+                                <span className="block max-w-52 truncate">
+                                  {order.customer_name}
+                                </span>
+                              </td>
+                              <td className="py-3 pr-4 text-right whitespace-nowrap tabular-nums">
+                                {order.item_quantity ?? 0}
+                              </td>
+                              <td className="py-3 pr-4">
+                                <StatusPill status={order.status} />
+                              </td>
+                              <td className="py-3 pr-4">
+                                <PaymentPill status={order.payment_status} />
+                              </td>
+                              <td className="py-3 pr-4 text-right whitespace-nowrap tabular-nums">
+                                {formatMoney(order.total_amount)}
+                              </td>
+                              <td className="py-3 text-right whitespace-nowrap text-muted-foreground">
+                                <span className="block">
+                                  {formatDate(order.created_at)}
+                                </span>
+                                {order.expected_ship_date && (
+                                  <span className="block text-xs">
+                                    Ships {formatDate(order.expected_ship_date)}
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader className="border-b border-border pb-4">
+                  <CardTitle className="flex items-center gap-2">
+                    <Truck
+                      className="size-4 text-muted-foreground"
+                      aria-hidden="true"
+                    />
+                    Recent shipments
+                  </CardTitle>
                   <CardAction>
                     <SectionLink to="/shipments">View all</SectionLink>
                   </CardAction>
@@ -442,7 +651,13 @@ function Dashboard() {
             >
               <Card>
                 <CardHeader className="border-b border-border pb-4">
-                  <CardTitle>Important alerts</CardTitle>
+                  <CardTitle className="flex items-center gap-2">
+                    <AlertTriangle
+                      className="size-4 text-muted-foreground"
+                      aria-hidden="true"
+                    />
+                    Important alerts
+                  </CardTitle>
                 </CardHeader>
                 <CardContent>
                   {alerts.length === 0 ? (
@@ -459,7 +674,13 @@ function Dashboard() {
 
               <Card>
                 <CardHeader className="border-b border-border pb-4">
-                  <CardTitle>Low-stock inventory</CardTitle>
+                  <CardTitle className="flex items-center gap-2">
+                    <Boxes
+                      className="size-4 text-muted-foreground"
+                      aria-hidden="true"
+                    />
+                    Low-stock inventory
+                  </CardTitle>
                   <CardAction>
                     <SectionLink to="/inventory">View all</SectionLink>
                   </CardAction>
@@ -494,7 +715,13 @@ function Dashboard() {
 
               <Card>
                 <CardHeader className="border-b border-border pb-4">
-                  <CardTitle>Open trouble tickets</CardTitle>
+                  <CardTitle className="flex items-center gap-2">
+                    <LifeBuoy
+                      className="size-4 text-muted-foreground"
+                      aria-hidden="true"
+                    />
+                    Open trouble tickets
+                  </CardTitle>
                   <CardAction>
                     <SectionLink to="/trouble-tickets">View all</SectionLink>
                   </CardAction>
