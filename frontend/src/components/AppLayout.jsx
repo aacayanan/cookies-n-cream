@@ -2,10 +2,12 @@ import { useEffect, useState } from "react";
 import { Navigate, NavLink, Outlet, useNavigate } from "react-router-dom";
 import {
   CircleUserRound,
+  ClipboardList,
   LayoutDashboard,
   LifeBuoy,
   LogOut,
   Package,
+  Settings,
   ShoppingCart,
   Timer,
   Truck,
@@ -34,8 +36,15 @@ const NAV_ITEMS = [
   { to: "/orders", label: "Orders", icon: ShoppingCart },
   { to: "/inventory", label: "Inventory", icon: Package },
   { to: "/shipments", label: "Shipments", icon: Truck },
+  { to: "/shipments/reports", label: "Shipment Reports", icon: ClipboardList },
   { to: "/trouble-tickets", label: "Trouble Tickets", icon: LifeBuoy },
   { to: "/invitations", label: "Invitations", icon: UserPlus, adminOnly: true },
+  {
+    to: "/shipping-settings",
+    label: "Shipping Settings",
+    icon: Settings,
+    adminOnly: true,
+  },
   { to: "/account", label: "Account", icon: CircleUserRound },
 ];
 
