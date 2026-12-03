@@ -159,6 +159,7 @@ function IdleTimeoutBadge() {
 
   return (
     <div
+      data-print-hide
       role="timer"
       aria-label={`Automatic sign-out in ${formatCountdown(remaining)}`}
       className={[
@@ -190,7 +191,10 @@ function AppLayout() {
   return (
     <div className="relative flex min-h-svh bg-background">
       <IdleTimeoutBadge />
-      <aside className="flex w-64 shrink-0 flex-col border-r border-border bg-card">
+      <aside
+        data-print-hide
+        className="flex w-64 shrink-0 flex-col border-r border-border bg-card"
+      >
         <div className="flex items-center gap-2 border-b border-border px-5 py-4">
           <span className="text-base font-semibold tracking-tight">
             ICE TRACK
@@ -220,7 +224,10 @@ function AppLayout() {
         </div>
       </aside>
 
-      <main className="flex-1 overflow-x-hidden p-8">
+      <main
+        data-print-content
+        className="flex-1 overflow-x-hidden p-8"
+      >
         <Outlet />
       </main>
     </div>
