@@ -47,3 +47,33 @@ export function groupInvoicesByCustomer(report) {
   }
   return [...byId.values()];
 }
+
+// Inventory disposition summary (INV-010).
+// filters: { period: "week" | "month" | "year", from, to, itemId }
+export async function getInventoryDisposition(filters = {}) {
+  const params = new URLSearchParams();
+  if (filters.period) params.set("period", filters.period);
+  if (filters.from) params.set("from", filters.from);
+  if (filters.to) params.set("to", filters.to);
+  if (filters.itemId) params.set("item_id", filters.itemId);
+  const query = params.toString();
+  const body = await request(
+    `/api/reports/inventory-disposition${query ? `?${query}` : ""}`,
+  );
+  return body?.data ?? null;
+}
+
+// "2026-11-01" + "month" -> "Nov 2026"; week -> "Week of 11/30/2026";
+// year -> "2026". Parsed as a local date so it never shifts a day.
+export function formatPeriodLabel(periodStart, period) {
+  const [year, month, day] = periodStart.split("-").map(Number);
+  const date = new Date(year, month - 1, day);
+  if (period === "year") return String(year);
+  if (period === "month") {
+    return date.toLocaleDateString("en-US", {
+      month: "short",
+      year: "numeric",
+    });
+  }
+  return `Week of ${date.toLocaleDateString("en-US")}`;
+}

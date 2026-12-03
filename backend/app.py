@@ -3992,5 +3992,113 @@ def report_outstanding_invoices():
         return {"error": "Unable to build the outstanding invoices report"}, 500
 
 
+# --- Inventory disposition summary (C6, INV-010) ------------------------------
+# How much stock left inventory, and why, per week, month or year:
+# shipped, defective and spoilage, from the inventory_movements ledger.
+# Quantities are units out (a correcting adjustment nets against them).
+#
+# Inventory is global supplier data, but a shipment movement names one
+# organization's order. Following the C1 scoping rule, a member sees movements
+# with no order or whose order is in their organization; an admin sees all.
+
+DISPOSITION_PERIODS = ("week", "month", "year")
+DISPOSITIONS = ("shipped", "defective", "spoilage")
+
+
+def _period_end(start, period):
+    """Last day of the week / month / year that begins on `start`."""
+    if period == "week":
+        return start + timedelta(days=6)
+    if period == "month":
+        next_month = (start.replace(day=28) + timedelta(days=4)).replace(day=1)
+        return next_month - timedelta(days=1)
+    return start.replace(month=12, day=31)
+
+
+def build_disposition_summary(rows, period):
+    """Pivot (period_start, disposition, quantity) rows into one row per period."""
+    periods = {}
+    for row in rows:
+        start = _as_date(row["period_start"])
+        entry = periods.setdefault(
+            start,
+            {
+                "period_start": start.isoformat(),
+                "period_end": _period_end(start, period).isoformat(),
+                **{name: 0 for name in DISPOSITIONS},
+            },
+        )
+        if row["disposition"] in DISPOSITIONS:
+            entry[row["disposition"]] += int(row["quantity"])
+    summary = [periods[key] for key in sorted(periods)]
+    for entry in summary:
+        entry["total"] = sum(entry[name] for name in DISPOSITIONS)
+    totals = {name: sum(e[name] for e in summary) for name in DISPOSITIONS}
+    totals["total"] = sum(totals.values())
+    return summary, totals
+
+
+@app.get("/api/reports/inventory-disposition")
+@login_required
+def report_inventory_disposition():
+    """Units shipped, defective and spoiled per period (INV-010)."""
+    period = request.args.get("period", "month").strip() or "month"
+    if period not in DISPOSITION_PERIODS:
+        return {"error": "period must be week, month or year"}, 400
+
+    today = date.today()
+    start, error = _parse_as_of(request.args.get("from", "").strip())
+    if error:
+        return {"error": "from must be a date in YYYY-MM-DD format"}, 400
+    end, error = _parse_as_of(request.args.get("to", "").strip())
+    if error:
+        return {"error": "to must be a date in YYYY-MM-DD format"}, 400
+    if not request.args.get("from", "").strip():
+        start = today.replace(month=1, day=1)
+    if end < start:
+        return {"error": "to must be on or after from"}, 400
+    item_id = request.args.get("item_id", "").strip() or None
+
+    try:
+        sql = """
+            select date_trunc(%s, m.occurred_at)::date as period_start,
+                   m.disposition,
+                   sum(-m.quantity_delta) as quantity
+            from inventory_movements m
+            left join orders o on o.id = m.order_id
+            where m.disposition is not null
+              and m.occurred_at >= %s
+              and m.occurred_at < %s
+        """
+        params = [period, start, end + timedelta(days=1)]
+        if g.user["role"] != "admin":
+            sql += " and (m.order_id is null or o.org_id = %s)"
+            params.append(g.user["org_id"])
+        if item_id is not None:
+            sql += " and m.inventory_item_id = %s"
+            params.append(item_id)
+        sql += " group by 1, 2 order by 1, 2"
+
+        rows = db.query(sql, tuple(params))
+        summary, totals = build_disposition_summary(rows, period)
+        return {
+            "data": {
+                "period": period,
+                "from": start.isoformat(),
+                "to": end.isoformat(),
+                "periods": summary,
+                "totals": totals,
+            }
+        }, 200
+
+    except pg_errors.InvalidTextRepresentation:
+        return {"error": "Inventory item not found"}, 404
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to build the inventory disposition report")
+        return {"error": "Unable to build the inventory disposition report"}, 500
+
+
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000, debug=True)

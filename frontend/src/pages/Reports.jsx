@@ -13,6 +13,12 @@ const REPORTS = [
       "Unpaid and part-paid orders by customer, with amount due, due date, and days overdue.",
   },
   {
+    to: "/reports/inventory-disposition",
+    title: "Inventory disposition",
+    description:
+      "Units shipped, defective, and spoiled, summarized by week, month, or year.",
+  },
+  {
     to: "/shipments/reports",
     title: "Shipment reports",
     description:

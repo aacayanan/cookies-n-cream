@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupInvoicesByCustomer } from "./reports-api";
+import { formatPeriodLabel, groupInvoicesByCustomer } from "./reports-api";
 
 describe("groupInvoicesByCustomer", () => {
   it("nests invoices under their customer in the server's order", () => {
@@ -37,5 +37,13 @@ describe("groupInvoicesByCustomer", () => {
     expect(groupInvoicesByCustomer({ customers: [], invoices: [] })).toEqual(
       [],
     );
+  });
+});
+
+describe("formatPeriodLabel", () => {
+  it("labels weeks, months and years", () => {
+    expect(formatPeriodLabel("2026-11-30", "week")).toBe("Week of 11/30/2026");
+    expect(formatPeriodLabel("2026-11-01", "month")).toBe("Nov 2026");
+    expect(formatPeriodLabel("2026-01-01", "year")).toBe("2026");
   });
 });

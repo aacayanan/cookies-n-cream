@@ -29,6 +29,10 @@ export const SCREEN_HELP = {
     title: "Outstanding invoices",
     body: "Orders with an unpaid balance, sorted by customer. Amount due is the order total minus recorded payments. Payment is due 30 days after the order date; days overdue counts from the due date to the As of date. Filter by customer or change the As of date, then Print / Preview.",
   },
+  "inventory-disposition": {
+    title: "Inventory disposition",
+    body: "Units that left inventory per week, month or year: shipped to customers, written off as defective, or written off as spoilage. Receipts are not counted. Members see shipments for their own organization's orders; admins see all. Pick the grouping, dates and item, then Print / Preview.",
+  },
   "shipment-reports": {
     title: "Shipment reports",
     body: "Orders ready to ship, shipments sent but not yet delivered, and lost or damaged shipments for a period. Use Print / Preview to print them.",

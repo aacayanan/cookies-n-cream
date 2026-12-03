@@ -21,6 +21,7 @@ import ShippingSettings from "./pages/ShippingSettings";
 import TroubleTickets from "./pages/TroubleTickets";
 import Reports from "./pages/Reports";
 import OutstandingInvoices from "./pages/OutstandingInvoices";
+import InventoryDisposition from "./pages/InventoryDisposition";
 import Account from "./pages/Account";
 import InviteUsers from "./pages/InviteUsers";
 
@@ -61,6 +62,10 @@ function App() {
           <Route
             path="/reports/outstanding-invoices"
             element={<OutstandingInvoices />}
+          />
+          <Route
+            path="/reports/inventory-disposition"
+            element={<InventoryDisposition />}
           />
           <Route path="/account" element={<Account />} />
         </Route>

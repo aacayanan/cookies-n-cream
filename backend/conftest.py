@@ -99,6 +99,7 @@ def fake_db(monkeypatch):
         "eta_row": {"expected_date": "2026-12-10"},
         "available_row": {"quantity_available": 5},
         "latest_payment_row": {"latest": "2026-12-02"},
+        "movement_rows": [],  # rows returned for `from inventory_movements` (C6)
         "help_rows": [],  # rows returned for help_content statements (C6)
         "value_list_rows": [],  # rows returned for `from value_list_items` (C6)
         "raise_on_query": None,  # exception to raise from query()
@@ -189,6 +190,7 @@ def fake_db(monkeypatch):
         "customer_addresses": "customer_address_rows",
         "customers": "customer_rows",
         "help_content": "help_rows",
+        "inventory_movements": "movement_rows",
         "value_list_items": "value_list_rows",
         "shipments": "shipment_rows",
         "shipment_events": "shipment_event_rows",
