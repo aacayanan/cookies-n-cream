@@ -1,3 +1,5 @@
+# Notice: the formatting changed and messed up the look from when I was editing on notepad to github, so to see what's intended, just download the raw file for now.
+
 # Customer Maintenance: Wireframes and States
 
 **Scope:** customer list/search, create, edit/view. Assumptions, marked **\[A]**, and listed in Open Questions.
