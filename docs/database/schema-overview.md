@@ -85,6 +85,7 @@ erDiagram
         uuid id PK
         text name UK
         text description
+        text image_key
         integer sort_order
         boolean is_active
         uuid created_by FK
@@ -364,6 +365,7 @@ Stores the global list of product flavors. [Table definition](https://github.com
 | `id` | `uuid` | Yes | PK; Default `gen_random_uuid()` |
 | `name` | `text` | Yes | Unique; Check `btrim(name) <> ''` |
 | `description` | `text` | No | — |
+| `image_key` | `text` | No | Check `image_key is null or btrim(image_key) <> ''`; filename under `frontend/src/assets/inventory-pictures/` |
 | `sort_order` | `integer` | Yes | Default `0` |
 | `is_active` | `boolean` | Yes | Default `true` |
 | `created_by` | `uuid` | No | FK → `profiles.id`; `SET NULL` |

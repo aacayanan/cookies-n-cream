@@ -63,6 +63,7 @@ def fake_db(monkeypatch):
         "profile_rows": [],  # rows returned for `from profiles` selects
         "invitation_rows": [],  # rows returned for `from invitations` selects
         "inventory_rows": [],  # rows returned for `from inventory_items`
+        "flavor_rows": [],  # rows returned for `from product_flavors`
         "customer_rows": [],  # rows returned for `from customers` selects
         "customer_address_rows": [],  # rows returned for `from customer_addresses`
         "shipment_rows": [],  # rows returned for `from shipments` selects
@@ -190,6 +191,7 @@ def fake_db(monkeypatch):
         "profiles": "profile_rows",
         "invitations": "invitation_rows",
         "inventory_items": "inventory_rows",
+        "product_flavors": "flavor_rows",
         "customer_addresses": "customer_address_rows",
         "customers": "customer_rows",
         "help_content": "help_rows",
