@@ -19,6 +19,12 @@ const REPORTS = [
       "Units shipped, defective, and spoiled, summarized by week, month, or year.",
   },
   {
+    to: "/reports/tickets",
+    title: "Trouble ticket reports",
+    description:
+      "Tickets open now, problems by period with average time to close, average open per day, and CSV export.",
+  },
+  {
     to: "/shipments/reports",
     title: "Shipment reports",
     description:

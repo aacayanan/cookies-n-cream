@@ -1,3 +1,5 @@
+import csv
+import io
 import os
 import re
 import secrets
@@ -8,9 +10,10 @@ from functools import wraps
 
 import psycopg
 from dotenv import load_dotenv
-from flask import Flask, g, request
+from flask import Flask, Response, g, request
 from flask_cors import CORS
 from psycopg import errors as pg_errors
+from werkzeug.exceptions import BadRequest
 
 import auth_store
 import db
@@ -4340,6 +4343,352 @@ def report_inventory_disposition():
     except Exception:
         app.logger.exception("Unable to build the inventory disposition report")
         return {"error": "Unable to build the inventory disposition report"}, 500
+
+
+# --- Ticket statistics and export (C6, TKT-010/011/012/013) -------------------
+# C5 (#19) owns the tickets and the ticket query (TKT-009); these reports read
+# its data. C5 stores "closed" as either resolved or closed; both count as
+# closed here, and "in_progress" is the class text's "being worked".
+
+TICKET_PRIORITY_ORDER = ("urgent", "high", "medium", "low")
+CLOSED_TICKET_STATUSES = ("resolved", "closed")
+DAILY_STATUS_MAX_DAYS = 366
+
+
+def _report_date_range(default_days):
+    """(start, end, None) from ?from=&to=, or (None, None, error)."""
+    today = date.today()
+    raw_from = request.args.get("from", "").strip()
+    raw_to = request.args.get("to", "").strip()
+    try:
+        end = date.fromisoformat(raw_to) if raw_to else today
+        start = (
+            date.fromisoformat(raw_from)
+            if raw_from
+            else end - timedelta(days=default_days - 1)
+        )
+    except ValueError:
+        return None, None, "from and to must be dates in YYYY-MM-DD format"
+    if end < start:
+        return None, None, "to must be on or after from"
+    return start, end, None
+
+
+def build_open_ticket_summary(rows):
+    """Current open / in-progress counts by priority and problem type (TKT-010)."""
+    totals = {"open": 0, "in_progress": 0}
+    by_priority = {p: {"open": 0, "in_progress": 0} for p in TICKET_PRIORITY_ORDER}
+    by_type = {}
+    oldest = None
+    for row in rows:
+        status, count = row["status"], int(row["ticket_count"])
+        totals[status] += count
+        by_priority.setdefault(row["priority"], {"open": 0, "in_progress": 0})
+        by_priority[row["priority"]][status] += count
+        entry = by_type.setdefault(
+            row["problem_type"], {"open": 0, "in_progress": 0}
+        )
+        entry[status] += count
+        reported = _as_date(row["oldest_reported_on"])
+        oldest = reported if oldest is None or reported < oldest else oldest
+
+    def with_total(name_key, name, counts):
+        return {name_key: name, **counts, "total": counts["open"] + counts["in_progress"]}
+
+    return {
+        "totals": {**totals, "total": totals["open"] + totals["in_progress"]},
+        "by_priority": [
+            with_total("priority", name, counts) for name, counts in by_priority.items()
+        ],
+        "by_problem_type": sorted(
+            (with_total("problem_type", name, c) for name, c in by_type.items()),
+            key=lambda entry: (-entry["total"], entry["problem_type"].lower()),
+        ),
+        "oldest_reported_on": oldest.isoformat() if oldest else None,
+    }
+
+
+def _average(total, count):
+    return round(total / count, 1) if count else None
+
+
+def build_ticket_problem_periods(rows, period):
+    """Tickets reported per period and type, with average days to close (TKT-011)."""
+    periods = {}
+    for row in rows:
+        start = _as_date(row["period_start"])
+        entry = periods.setdefault(
+            start,
+            {
+                "period_start": start.isoformat(),
+                "period_end": _period_end(start, period).isoformat(),
+                "reported": 0,
+                "closed": 0,
+                "_days": 0,
+                "by_problem_type": [],
+            },
+        )
+        reported, closed = int(row["reported"]), int(row["closed"])
+        days = int(row["days_to_close"] or 0)
+        entry["reported"] += reported
+        entry["closed"] += closed
+        entry["_days"] += days
+        entry["by_problem_type"].append(
+            {
+                "problem_type": row["problem_type"],
+                "reported": reported,
+                "closed": closed,
+                "average_days_to_close": _average(days, closed),
+            }
+        )
+
+    summary, all_reported, all_closed, all_days = [], 0, 0, 0
+    for start in sorted(periods):
+        entry = periods[start]
+        days = entry.pop("_days")
+        entry["average_days_to_close"] = _average(days, entry["closed"])
+        entry["by_problem_type"].sort(
+            key=lambda e: (-e["reported"], e["problem_type"].lower())
+        )
+        all_reported += entry["reported"]
+        all_closed += entry["closed"]
+        all_days += days
+        summary.append(entry)
+    totals = {
+        "reported": all_reported,
+        "closed": all_closed,
+        "average_days_to_close": _average(all_days, all_closed),
+    }
+    return summary, totals
+
+
+def build_daily_ticket_counts(history, start, end):
+    """Tickets open and being worked at the end of each day (TKT-012).
+
+    `history` is every status change up to the end of `end`, ordered by
+    time. A ticket's status on a day is its latest status at the end of that
+    day (UTC). Averages are over every day in the range, including days with
+    zero tickets.
+    """
+    events = sorted(
+        (
+            (_utc_datetime(row["changed_at"]), str(row["ticket_id"]), row["to_status"])
+            for row in history
+        ),
+        key=lambda event: event[0],
+    )
+    status_of, index, days = {}, 0, []
+    day = start
+    while day <= end:
+        day_end = datetime.combine(day + timedelta(days=1), datetime.min.time(), timezone.utc)
+        while index < len(events) and events[index][0] < day_end:
+            _, ticket_id, status = events[index]
+            status_of[ticket_id] = status
+            index += 1
+        counts = {"open": 0, "in_progress": 0}
+        for status in status_of.values():
+            if status in counts:
+                counts[status] += 1
+        days.append({"date": day.isoformat(), **counts})
+        day += timedelta(days=1)
+
+    count = len(days)
+    return {
+        "days": days,
+        "average_open": round(sum(d["open"] for d in days) / count, 2),
+        "average_in_progress": round(sum(d["in_progress"] for d in days) / count, 2),
+    }
+
+
+def _utc_datetime(value):
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value)
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+@app.get("/api/reports/tickets/open-summary")
+@login_required
+def report_open_tickets():
+    """Tickets open or being worked right now (TKT-010)."""
+    try:
+        rows = db.query(
+            """
+            select t.status, t.priority, t.problem_type,
+                   count(*) as ticket_count,
+                   min(t.reported_on) as oldest_reported_on
+            from trouble_tickets t
+            where t.org_id = %s and t.status in ('open', 'in_progress')
+            group by t.status, t.priority, t.problem_type
+            """,
+            (g.user["org_id"],),
+        )
+        return {"data": build_open_ticket_summary(rows)}, 200
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to build the open ticket summary")
+        return {"error": "Unable to build the open ticket summary"}, 500
+
+
+@app.get("/api/reports/tickets/problems")
+@login_required
+def report_ticket_problems():
+    """Problems reported per week/month/year and average time to close (TKT-011)."""
+    period = request.args.get("period", "month").strip() or "month"
+    if period not in DISPOSITION_PERIODS:
+        return {"error": "period must be week, month or year"}, 400
+    start, end, error = _report_date_range(default_days=365)
+    if error:
+        return {"error": error}, 400
+
+    try:
+        rows = db.query(
+            """
+            select date_trunc(%s, t.reported_on)::date as period_start,
+                   t.problem_type,
+                   count(*) as reported,
+                   count(*) filter (
+                     where t.status in ('resolved', 'closed') and t.resolved_at is not null
+                   ) as closed,
+                   sum(
+                     (t.resolved_at at time zone 'UTC')::date - t.reported_on
+                   ) filter (
+                     where t.status in ('resolved', 'closed') and t.resolved_at is not null
+                   ) as days_to_close
+            from trouble_tickets t
+            where t.org_id = %s and t.reported_on >= %s and t.reported_on <= %s
+            group by 1, 2
+            order by 1, 2
+            """,
+            (period, g.user["org_id"], start, end),
+        )
+        summary, totals = build_ticket_problem_periods(rows, period)
+        return {
+            "data": {
+                "period": period,
+                "from": start.isoformat(),
+                "to": end.isoformat(),
+                "periods": summary,
+                "totals": totals,
+            }
+        }, 200
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to build the ticket problems report")
+        return {"error": "Unable to build the ticket problems report"}, 500
+
+
+@app.get("/api/reports/tickets/daily-status")
+@login_required
+def report_ticket_daily_status():
+    """Average tickets open and being worked per day (TKT-012)."""
+    start, end, error = _report_date_range(default_days=30)
+    if error:
+        return {"error": error}, 400
+    if (end - start).days + 1 > DAILY_STATUS_MAX_DAYS:
+        return {"error": f"Pick a range of at most {DAILY_STATUS_MAX_DAYS} days"}, 400
+
+    try:
+        history = db.query(
+            """
+            select h.ticket_id, h.to_status, h.changed_at
+            from ticket_status_history h
+            where h.org_id = %s and h.changed_at < %s
+            order by h.changed_at, h.id
+            """,
+            (
+                g.user["org_id"],
+                datetime.combine(end + timedelta(days=1), datetime.min.time(), timezone.utc),
+            ),
+        )
+        result = build_daily_ticket_counts(history, start, end)
+        return {
+            "data": {"from": start.isoformat(), "to": end.isoformat(), **result}
+        }, 200
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to build the daily ticket status report")
+        return {"error": "Unable to build the daily ticket status report"}, 500
+
+
+TICKET_CSV_COLUMNS = (
+    ("Ticket", "ticket_number"),
+    ("Status", "status"),
+    ("Priority", "priority"),
+    ("Problem type", "problem_type"),
+    ("Title", "title"),
+    ("Description", "description"),
+    ("Reporter type", "reporter_kind"),
+    ("Reported by", "reporter_name"),
+    ("Customer", "customer_name"),
+    ("Order", "order_number"),
+    ("Tracking number", "tracking_number"),
+    ("Source", "source_module"),
+    ("Reported on", "reported_on"),
+    ("Detected on", "detected_on"),
+    ("Resolved on", "resolved_on"),
+    ("Resolution", "resolution"),
+)
+
+
+def _csv_cell(value):
+    """A cell value that a spreadsheet will not run as a formula."""
+    if value is None:
+        return ""
+    text = value.isoformat() if hasattr(value, "isoformat") else str(value)
+    if text[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
+
+
+def build_tickets_csv(rows):
+    """CSV text for the ticket export (TKT-013), with a BOM so Excel reads UTF-8."""
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\r\n")
+    writer.writerow([header for header, _ in TICKET_CSV_COLUMNS])
+    for row in rows:
+        ticket = dict(row)
+        if ticket.get("status") in CLOSED_TICKET_STATUSES:
+            ticket["status"] = "closed"
+        resolved_at = ticket.get("resolved_at")
+        ticket["resolved_on"] = (
+            _utc_datetime(resolved_at).date() if resolved_at else None
+        )
+        writer.writerow([_csv_cell(ticket.get(key)) for _, key in TICKET_CSV_COLUMNS])
+    return "\ufeff" + buffer.getvalue()
+
+
+@app.get("/api/reports/tickets/export.csv")
+@login_required
+def export_tickets_csv():
+    """The ticket query (TKT-009 filters) as a spreadsheet file (TKT-013)."""
+    try:
+        where, params = ticket_routes._filters(request.args)
+    except BadRequest as error:
+        return {"error": error.description}, 400
+
+    try:
+        rows = db.query(
+            ticket_store.TICKET_SELECT
+            + f" where {where} order by t.reported_on desc, t.ticket_number desc",
+            params,
+        )
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to export tickets")
+        return {"error": "Unable to export tickets"}, 500
+
+    filename = f"trouble-tickets-{date.today().isoformat()}.csv"
+    return Response(
+        build_tickets_csv(rows),
+        mimetype="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 ticket_routes.register(app, login_required, require_role)

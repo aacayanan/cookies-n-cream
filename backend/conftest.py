@@ -101,6 +101,8 @@ def fake_db(monkeypatch):
         "latest_payment_row": {"latest": "2026-12-02"},
         "movement_rows": [],  # rows returned for `from inventory_movements` (C6)
         "validation_setting_rows": [],  # rows returned for `from validation_settings` (C6)
+        "ticket_rows": [],  # rows returned for `from trouble_tickets` (C6 reports)
+        "ticket_history_rows": [],  # rows returned for `from ticket_status_history` (C6)
         "help_rows": [],  # rows returned for help_content statements (C6)
         "value_list_rows": [],  # rows returned for `from value_list_items` (C6)
         "raise_on_query": None,  # exception to raise from query()
@@ -193,6 +195,8 @@ def fake_db(monkeypatch):
         "help_content": "help_rows",
         "inventory_movements": "movement_rows",
         "validation_settings": "validation_setting_rows",
+        "trouble_tickets": "ticket_rows",
+        "ticket_status_history": "ticket_history_rows",
         "value_list_items": "value_list_rows",
         "shipments": "shipment_rows",
         "shipment_events": "shipment_event_rows",
