@@ -16,6 +16,7 @@ from psycopg import errors as pg_errors
 from werkzeug.exceptions import BadRequest
 
 import auth_store
+import dashboard_logic
 import db
 import order_logic
 import shipment_logic
@@ -476,6 +477,84 @@ def logout():
         last_activity.pop(user_id, None)
 
     return "", 204
+
+
+@app.get("/api/dashboard")
+@login_required
+def get_dashboard():
+    """The caller's organization's dashboard: counts and recent activity.
+
+    One lean query per domain keeps the landing page fast (NB-002, NB-005):
+    counts and the recent lists are computed from the same rows by
+    ``dashboard_logic.summarize``. Every query is scoped to the caller's
+    organization; inventory is the shared supplier catalogue.
+    """
+    org = g.user["org_id"]
+    try:
+        # Newest first; amount_paid drives the overdue-invoice count.
+        orders = db.query(
+            """
+            select o.id, o.order_number, o.status, o.total_amount, o.created_at,
+                   c.name as customer_name,
+                   coalesce(
+                     (select sum(p.amount) from order_payments p
+                       where p.order_id = o.id),
+                     0
+                   ) as amount_paid
+            from orders o
+            join customers c on c.id = o.customer_id
+            where o.org_id = %s
+            order by o.created_at desc, o.order_number desc
+            """,
+            (org,),
+        )
+        shipments = db.query(
+            """
+            select s.id, s.tracking_number, s.carrier, s.status,
+                   s.estimated_delivery_date, s.delivered_at, s.created_at
+            from shipments s
+            where s.org_id = %s
+            order by s.created_at desc
+            """,
+            (org,),
+        )
+        inventory = db.query(
+            """
+            select i.id, i.sku, i.name, i.quantity_available, i.reorder_level
+            from inventory_items i
+            where i.is_active
+            order by i.sku
+            """
+        )
+        tickets = db.query(
+            """
+            select t.id, t.ticket_number, t.title, t.priority, t.status,
+                   t.reported_on
+            from trouble_tickets t
+            where t.org_id = %s and t.status in ('open', 'in_progress')
+            order by t.reported_on desc, t.ticket_number desc
+            """,
+            (org,),
+        )
+
+        terms_days = int(
+            get_validation_settings(org)["invoice.terms_days"]
+        )
+        data = dashboard_logic.summarize(
+            orders,
+            shipments,
+            inventory,
+            tickets,
+            terms_days=terms_days,
+            today=date.today(),
+        )
+        return {"data": data}, 200
+
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to build the dashboard")
+        return {"error": "Unable to load the dashboard"}, 500
 
 
 @app.get("/api/inventory")
