@@ -112,6 +112,123 @@ def _seed_shipping_catalogue(cur, org_id, user_id) -> None:
         )
 
 
+# C3: the order form needs inventory items (flavor + container size) and a
+# customer with a shipping address. Seeded so the Orders UI is exercisable on a
+# fresh dev database; idempotent like the rest of this script.
+FLAVORS = ("Vanilla", "Chocolate")
+CONTAINER_SIZES = ("Pint", "Quart")
+INVENTORY_ITEMS = (
+    ("ICE-VAN-QT", "Vanilla Quart Case", "Vanilla", "Quart", 100, 48.00),
+    ("ICE-CHO-QT", "Chocolate Quart Case", "Chocolate", "Quart", 60, 52.00),
+    ("ICE-VAN-PT", "Vanilla Pint Case", "Vanilla", "Pint", 80, 26.00),
+)
+DEMO_CUSTOMER = "Harbor Creamery"
+
+
+def _seed_order_reference_data(cur, org_id, user_id) -> None:
+    """Flavors, container sizes, inventory items, a planned receipt and a
+    customer with a shipping address."""
+    flavor_ids = {}
+    for name in FLAVORS:
+        cur.execute(
+            """
+            insert into product_flavors (name)
+            values (%s)
+            on conflict (name) do update set name = excluded.name
+            returning id
+            """,
+            (name,),
+        )
+        flavor_ids[name] = cur.fetchone()["id"]
+
+    size_ids = {}
+    for name in CONTAINER_SIZES:
+        cur.execute(
+            """
+            insert into container_sizes (name)
+            values (%s)
+            on conflict (name) do update set name = excluded.name
+            returning id
+            """,
+            (name,),
+        )
+        size_ids[name] = cur.fetchone()["id"]
+
+    for sku, name, flavor, size, on_hand, price in INVENTORY_ITEMS:
+        cur.execute(
+            """
+            insert into inventory_items
+                (sku, name, quantity_on_hand, unit_price, flavor_id,
+                 container_size_id, created_by)
+            values (%s, %s, %s, %s, %s, %s, %s)
+            on conflict (sku) do update
+            set name = excluded.name,
+                unit_price = excluded.unit_price,
+                flavor_id = excluded.flavor_id,
+                container_size_id = excluded.container_size_id
+            """,
+            (sku, name, on_hand, price, flavor_ids[flavor], size_ids[size], user_id),
+        )
+
+    # A planned receipt gives the shortage screen an expected date (ORD-009).
+    cur.execute("select id from inventory_items where sku = %s", ("ICE-CHO-QT",))
+    chocolate_id = cur.fetchone()["id"]
+    cur.execute(
+        """
+        select 1 from planned_receipts
+        where inventory_item_id = %s and status = 'planned'
+        """,
+        (chocolate_id,),
+    )
+    if cur.fetchone() is None:
+        cur.execute(
+            """
+            insert into planned_receipts
+                (inventory_item_id, expected_date, expected_quantity, created_by)
+            values (%s, current_date + 7, 40, %s)
+            """,
+            (chocolate_id, user_id),
+        )
+
+    cur.execute(
+        "select id from customers where org_id = %s and name = %s",
+        (org_id, DEMO_CUSTOMER),
+    )
+    if cur.fetchone() is not None:
+        return
+
+    cur.execute("select id from regions order by sort_order limit 1")
+    region = cur.fetchone()
+    cur.execute(
+        """
+        insert into customers (org_id, name, email, phone, status, created_by)
+        values (%s, %s, %s, %s, 'ok', %s)
+        returning id
+        """,
+        (org_id, DEMO_CUSTOMER, "orders@harbor.example", "555-0100", user_id),
+    )
+    customer_id = cur.fetchone()["id"]
+    for kind in ("shipping", "billing"):
+        cur.execute(
+            """
+            insert into customer_addresses
+                (customer_id, kind, address_line_1, city, state, postal_code,
+                 region_id, created_by)
+            values (%s, %s::public.customer_address_kind, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                customer_id,
+                kind,
+                "1200 Harbor Blvd",
+                "Seattle",
+                "WA",
+                "98104",
+                region["id"] if region else None,
+                user_id,
+            ),
+        )
+
+
 def main() -> None:
     password_hash = auth_store.hash_password(ADMIN_PASSWORD)
     with db.transaction() as cur:
@@ -154,10 +271,15 @@ def main() -> None:
             )
 
         _seed_shipping_catalogue(cur, org_id, user_id)
+        _seed_order_reference_data(cur, org_id, user_id)
 
     print(f"Organization: {ORG_NAME!r} ({org_id})")
     print(f"Admin account: {ADMIN_EMAIL} (password from SEED_ADMIN_PASSWORD)")
     print(f"Shipping catalogue seeded: {len(REGIONS)} regions.")
+    print(
+        f"Order reference data seeded: {len(INVENTORY_ITEMS)} inventory items "
+        f"and the {DEMO_CUSTOMER!r} customer."
+    )
 
 
 if __name__ == "__main__":

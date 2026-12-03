@@ -13,6 +13,7 @@ from psycopg import errors as pg_errors
 
 import auth_store
 import db
+import order_logic
 import shipment_logic
 
 
@@ -479,11 +480,16 @@ def get_inventory():
         # a Decimal, which Flask's JSON encoder cannot serialize.
         rows = db.query(
             """
-            select id, sku, name, description, category, quantity_on_hand,
-                   reorder_level, unit_price::float8 as unit_price, is_active,
-                   created_at, updated_at
-            from inventory_items
-            order by sku
+            select i.id, i.sku, i.name, i.description, i.category,
+                   i.quantity_on_hand, i.quantity_committed,
+                   i.quantity_available, i.reorder_level,
+                   i.unit_price::float8 as unit_price, i.is_active,
+                   i.created_at, i.updated_at,
+                   f.name as flavor_name, cs.name as container_size_name
+            from inventory_items i
+            left join product_flavors f on f.id = i.flavor_id
+            left join container_sizes cs on cs.id = i.container_size_id
+            order by i.sku
             """
         )
         return {"data": rows}, 200
@@ -1419,6 +1425,18 @@ def create_shipment():
                         (box_id, item["order_item_id"], item["quantity"]),
                     )
 
+            # C3 owns reservation consumption: consume committed stock for
+            # exactly the quantity in shipment_box_items. A partial shipment
+            # leaves the unshipped balance reserved (C4 handoff, issue #34).
+            shipped_items = [
+                {"order_item_id": item["order_item_id"], "quantity": item["quantity"]}
+                for box in payload["boxes"]
+                for item in box["items"]
+            ]
+            _consume_reservations_for_shipment(
+                cur, order["id"], shipped_items, g.user["id"]
+            )
+
             # The activity history starts with a row, so a shipment is never
             # without a visible history (NB-004).
             cur.execute(
@@ -1434,6 +1452,8 @@ def create_shipment():
 
     except pg_errors.UniqueViolation:
         return {"error": "That tracking number is already in use"}, 409
+    except pg_errors.CheckViolation:
+        return {"error": "Not enough stock on hand to ship that quantity"}, 409
     except pg_errors.InvalidTextRepresentation:
         return {"error": "Order not found"}, 404
     except psycopg.OperationalError:
@@ -2389,67 +2409,424 @@ def report_lost_damaged():
         return {"error": "Unable to build the lost-damaged report"}, 500
 
 
+# --- Orders (C3, REQ-006/UC-05, ORD-001/003/005/006/008-012/015) -------------
+# An order is an `orders` row plus its `order_items`, the stock reservations
+# they hold (`inventory_reservations` + `inventory_items.quantity_committed`),
+# and the payments recorded against it (`order_payments`). Totals are always
+# server-computed — a client-supplied price, total or shipping cost is ignored.
+#
+# Reservation consumption when stock ships belongs to C3 but runs inside C4's
+# POST /api/shipments transaction (see `_consume_reservations_for_shipment`).
+
+_ORDER_COLUMNS = """
+    o.id, o.order_number, o.status, o.customer_id, o.notes,
+    o.requested_shipping_type, o.requested_receipt_date, o.expected_ship_date,
+    o.subtotal_amount, o.shipping_cost, o.billed_shipping_amount,
+    o.shipping_adjustment_amount, o.total_amount, o.payment_received_at
+"""
+
+_ORDER_ITEM_COLUMNS = """
+    oi.id, oi.order_id, oi.inventory_item_id, oi.quantity, oi.unit_price
+"""
+
+_INVENTORY_LOOKUP_SQL = """
+    select i.id, i.name, i.sku, i.unit_price, i.quantity_on_hand,
+           i.quantity_committed, i.quantity_available,
+           f.name as flavor_name, cs.name as container_size_name
+    from inventory_items i
+    left join product_flavors f on f.id = i.flavor_id
+    left join container_sizes cs on cs.id = i.container_size_id
+"""
+
+
+class _OrderRuleError(Exception):
+    """A business-rule failure raised inside a transaction to force a rollback."""
+
+    def __init__(self, status_code, payload):
+        super().__init__(payload.get("error", "Order rule failed"))
+        self.status_code = status_code
+        self.payload = payload
+
+
+def _group_rows(rows, key):
+    grouped = {}
+    for row in rows:
+        grouped.setdefault(str(row[key]), []).append(row)
+    return grouped
+
+
+def _parse_optional_date(value, field):
+    """Return (date, None) or (None, error message). Blank is None."""
+    text = _text(value)
+    if not text:
+        return None, None
+    try:
+        return datetime.fromisoformat(text[:10]).date(), None
+    except ValueError:
+        return None, f"{field} must be a YYYY-MM-DD date"
+
+
+def _validate_order_lines(raw_lines):
+    """Return (lines, None) or (None, error). Prices are not accepted here."""
+    if not isinstance(raw_lines, list) or not raw_lines:
+        return None, "Add at least one order line"
+
+    lines = []
+    seen = set()
+    for raw in raw_lines:
+        if not isinstance(raw, dict):
+            return None, "Each order line must be an object"
+        item_id = _text(raw.get("inventory_item_id"))
+        if not item_id:
+            return None, "Each order line needs an inventory item"
+        try:
+            quantity = int(raw.get("quantity"))
+        except (TypeError, ValueError):
+            return None, "Each order line needs a positive quantity"
+        if quantity <= 0:
+            return None, "Each order line needs a positive quantity"
+        if item_id in seen:
+            return None, "An inventory item may appear only once per order"
+        seen.add(item_id)
+        lines.append({"inventory_item_id": item_id, "quantity": quantity})
+    return lines, None
+
+
+def _validate_order_payload(request_data, require_lines=True):
+    """Validate an order body; a client-supplied price/total is ignored."""
+    if not isinstance(request_data, dict):
+        return None, "An order requires a customer and at least one line"
+
+    customer_id = _text(request_data.get("customer_id"))
+    if require_lines and not customer_id:
+        return None, "A customer is required"
+
+    lines = None
+    if request_data.get("lines") is not None:
+        lines, error = _validate_order_lines(request_data.get("lines"))
+        if error:
+            return None, error
+    elif require_lines:
+        return None, "Add at least one order line"
+
+    dates = {}
+    for field in ("requested_receipt_date", "expected_ship_date"):
+        parsed, error = _parse_optional_date(request_data.get(field), field)
+        if error:
+            return None, error
+        dates[field] = parsed
+
+    return {
+        "customer_id": customer_id,
+        "lines": lines,
+        "notes": _text(request_data.get("notes")) or None,
+        "requested_shipping_type": _text(
+            request_data.get("requested_shipping_type")
+        )
+        or None,
+        **dates,
+    }, None
+
+
+def _price_lines(lines, inventory_by_id):
+    """Attach the server-side inventory price to each requested line."""
+    return [
+        {
+            "inventory_item_id": line["inventory_item_id"],
+            "quantity": line["quantity"],
+            "unit_price": inventory_by_id[line["inventory_item_id"]]["unit_price"],
+        }
+        for line in lines
+    ]
+
+
+def _expected_dates_for(cur, item_ids):
+    """min(planned_receipts.expected_date) per item — the ORD-009 ETA."""
+    if not item_ids:
+        return {}
+    cur.execute(
+        """
+        select inventory_item_id, min(expected_date) as expected_date
+        from planned_receipts
+        where inventory_item_id = any(%s::uuid[]) and status = 'planned'
+        group by inventory_item_id
+        """,
+        (item_ids,),
+    )
+    return {
+        str(row["inventory_item_id"]): row["expected_date"]
+        for row in cur.fetchall()
+    }
+
+
+def _reserve_lines(cur, order_id, priced_lines, expected_dates):
+    """Reserve each line atomically; return the shortages (never partial).
+
+    The conditional UPDATE re-evaluates `quantity_on_hand - quantity_committed
+    >= :n` after taking the row lock, so two concurrent reservations cannot
+    both consume the same available stock.
+    """
+    shortages = []
+    for line in priced_lines:
+        item_id = line["inventory_item_id"]
+        quantity = int(line["quantity"])
+        cur.execute(
+            """
+            update inventory_items
+               set quantity_committed = quantity_committed + %s
+             where id = %s
+               and quantity_on_hand - quantity_committed >= %s
+            returning quantity_available
+            """,
+            (quantity, item_id, quantity),
+        )
+        reserved = cur.fetchone()
+        if reserved is None:
+            cur.execute(
+                "select quantity_available from inventory_items where id = %s",
+                (item_id,),
+            )
+            available = cur.fetchone() or {"quantity_available": 0}
+            shortages.append(
+                {
+                    "inventory_item_id": item_id,
+                    "requested_quantity": quantity,
+                    "available_quantity": int(
+                        available.get("quantity_available", 0)
+                    ),
+                    "expected_date": _iso(expected_dates.get(item_id)),
+                }
+            )
+            continue
+
+        cur.execute(
+            """
+            insert into order_items
+                (order_id, inventory_item_id, quantity, unit_price)
+            values (%s, %s, %s, %s)
+            returning id
+            """,
+            (order_id, item_id, quantity, line["unit_price"]),
+        )
+        order_item = cur.fetchone()
+        cur.execute(
+            """
+            insert into inventory_reservations
+                (order_id, order_item_id, inventory_item_id, quantity)
+            values (%s, %s, %s, %s)
+            """,
+            (order_id, order_item["id"], item_id, quantity),
+        )
+
+    return shortages
+
+
+def _release_reservations(cur, order_id):
+    """Release every active reservation and return its remaining stock."""
+    cur.execute(
+        """
+        select id, inventory_item_id, quantity, consumed_quantity
+        from inventory_reservations
+        where order_id = %s and status = 'active'
+        """,
+        (order_id,),
+    )
+    for reservation in cur.fetchall():
+        remaining = int(reservation["quantity"]) - int(
+            reservation.get("consumed_quantity", 0) or 0
+        )
+        if remaining > 0:
+            cur.execute(
+                """
+                update inventory_items
+                   set quantity_committed = quantity_committed - %s
+                 where id = %s
+                """,
+                (remaining, reservation["inventory_item_id"]),
+            )
+        cur.execute(
+            """
+            update inventory_reservations
+               set status = 'released', released_at = now()
+             where id = %s
+            """,
+            (reservation["id"],),
+        )
+
+
+def _consume_reservations_for_shipment(cur, order_id, new_box_items, actor_id):
+    """Consume reservations and record the stock movement when goods ship.
+
+    A partial shipment consumes only what it carries; the unshipped balance
+    stays committed. An order created before C3 — or by the C4 demo seed — has
+    no reservation row, so there is nothing to consume, but the physical stock
+    still leaves; the shipment movement is written either way.
+    """
+    if not new_box_items:
+        return
+
+    shipped_by_item = {}
+    for row in new_box_items:
+        key = str(row["order_item_id"])
+        shipped_by_item[key] = shipped_by_item.get(key, 0) + int(row["quantity"])
+
+    cur.execute(
+        """
+        select oi.id, oi.inventory_item_id,
+               coalesce(
+                 (select ir.quantity - ir.consumed_quantity
+                    from inventory_reservations ir
+                   where ir.order_item_id = oi.id and ir.status = 'active'),
+                 0
+               ) as reservation_remaining
+        from order_items oi
+        where oi.order_id = %s and oi.id = any(%s::uuid[])
+        """,
+        (order_id, sorted(shipped_by_item)),
+    )
+    order_items_by_id = {str(row["id"]): row for row in cur.fetchall()}
+    if not order_items_by_id:
+        return
+
+    shipped_by_inventory = {}
+    consume_by_order_item = {}
+    for order_item_id, shipped in shipped_by_item.items():
+        order_item = order_items_by_id.get(order_item_id)
+        if order_item is None or not order_item.get("inventory_item_id"):
+            continue
+        inventory_item_id = str(order_item["inventory_item_id"])
+        shipped_by_inventory[inventory_item_id] = (
+            shipped_by_inventory.get(inventory_item_id, 0) + shipped
+        )
+        remaining = int(order_item.get("reservation_remaining", 0) or 0)
+        consume = min(shipped, remaining)
+        if consume > 0:
+            consume_by_order_item[order_item_id] = consume
+
+    # Consume the reservation before reducing on-hand, so the
+    # `quantity_committed <= quantity_on_hand` check holds throughout.
+    for order_item_id, consume in consume_by_order_item.items():
+        inventory_item_id = str(
+            order_items_by_id[order_item_id]["inventory_item_id"]
+        )
+        cur.execute(
+            """
+            update inventory_items
+               set quantity_committed = greatest(quantity_committed - %s, 0)
+             where id = %s
+            """,
+            (consume, inventory_item_id),
+        )
+        cur.execute(
+            """
+            update inventory_reservations
+               set consumed_quantity = least(consumed_quantity + %s, quantity),
+                   status = case
+                              when consumed_quantity + %s >= quantity
+                                   then 'consumed'::public.reservation_status
+                              else status
+                            end
+             where order_item_id = %s and status = 'active'
+            """,
+            (consume, consume, order_item_id),
+        )
+
+    # Physical stock leaves through the sanctioned ledger function (INV-006/
+    # 007): it locks the row, refuses to take stock below zero and writes the
+    # actor/time/order history.
+    for inventory_item_id, shipped in shipped_by_inventory.items():
+        if shipped <= 0:
+            continue
+        cur.execute(
+            """
+            select public.apply_inventory_movement(
+              %s, 'shipment'::public.inventory_movement_type, %s,
+              'shipped'::public.inventory_disposition, %s, %s, null, %s
+            )
+            """,
+            (inventory_item_id, -shipped, actor_id, order_id, "Shipment created"),
+        )
+
+
 @app.get("/api/orders")
 @login_required
 def list_orders():
-    """List the caller's organization's orders with their lines.
+    """List the caller's organization's orders with lines, totals and state.
 
-    This is a narrow enabler for the shipment create form, which needs to
-    pick an order and the lines it may ship. Order entry — creating orders,
-    reservations, totals and status changes — is C3's, and is not here.
+    Keeps the C4 shipment form's `items[]` shape and adds the C3 fields.
     """
     try:
-        rows = db.query(
-            """
-            select o.id, o.order_number, o.status,
-                   c.id as customer_id, c.name as customer_name
+        org = g.user["org_id"]
+        orders = db.query(
+            f"""
+            select {_ORDER_COLUMNS}
             from orders o
-            join customers c on c.id = o.customer_id
             where o.org_id = %s
             order by o.order_number desc
             """,
-            (g.user["org_id"],),
+            (org,),
         )
+        if not orders:
+            return {"data": []}, 200
+
+        order_ids = [str(row["id"]) for row in orders]
         items = db.query(
-            """
-            select oi.id, oi.order_id, oi.quantity, oi.unit_price,
-                   i.id as inventory_item_id, i.name as item_name,
-                   i.sku
+            f"""
+            select {_ORDER_ITEM_COLUMNS}
             from order_items oi
             join orders o on o.id = oi.order_id
-            join inventory_items i on i.id = oi.inventory_item_id
             where o.org_id = %s
             """,
-            (g.user["org_id"],),
+            (org,),
         )
+        shipments = db.query(
+            """
+            select s.id, s.order_id, s.status, s.shipping_cost,
+                   s.destination_address_line_1, s.destination_city,
+                   s.destination_state, s.destination_postal_code
+            from shipments s
+            join orders o on o.id = s.order_id
+            where o.org_id = %s
+            """,
+            (org,),
+        )
+        box_items = db.query(
+            """
+            select sbi.order_item_id, sbi.quantity, s.order_id
+            from shipment_box_items sbi
+            join shipment_boxes sb on sb.id = sbi.shipment_box_id
+            join shipments s on s.id = sb.shipment_id
+            where s.org_id = %s
+            """,
+            (org,),
+        )
+        payments = db.query(
+            """
+            select order_id, received_on
+            from order_payments
+            where order_id = any(%s::uuid[])
+            """,
+            (order_ids,),
+        )
+        customers = db.query(
+            """
+            select c.id, c.name, c.status
+            from customers c
+            where c.org_id = %s
+            """,
+            (org,),
+        )
+        inventory = db.query(_INVENTORY_LOOKUP_SQL)
 
-        by_order = {}
-        for item in items:
-            by_order.setdefault(str(item["order_id"]), []).append(item)
-
-        data = []
-        for row in rows:
-            data.append(
-                {
-                    "id": str(row["id"]),
-                    "order_number": row["order_number"],
-                    "status": row["status"],
-                    "customer_id": str(row["customer_id"]),
-                    "customer_name": row["customer_name"],
-                    "items": [
-                        {
-                            "id": str(item["id"]),
-                            "inventory_item_id": str(item["inventory_item_id"]),
-                            "name": item["item_name"],
-                            "sku": item["sku"],
-                            "quantity": item["quantity"],
-                            "unit_price": float(item["unit_price"]),
-                        }
-                        for item in by_order.get(str(row["id"]), [])
-                    ],
-                }
-            )
-
+        data = order_logic.build_orders_response_for_shipments(
+            orders,
+            {str(row["id"]): row for row in customers},
+            _group_rows(items, "order_id"),
+            {str(row["id"]): row for row in inventory},
+            _group_rows(shipments, "order_id"),
+            _group_rows(box_items, "order_id"),
+            _group_rows(payments, "order_id"),
+        )
         return {"data": data}, 200
 
     except psycopg.OperationalError:
@@ -2457,6 +2834,780 @@ def list_orders():
     except Exception:
         app.logger.exception("Unable to list orders")
         return {"error": "Unable to list orders"}, 500
+
+
+@app.get("/api/orders/<order_id>")
+@login_required
+def get_order(order_id):
+    """One order with lines, addresses, shipments, payments and fulfillment."""
+    try:
+        org = g.user["org_id"]
+        rows = db.query(
+            f"""
+            select {_ORDER_COLUMNS}
+            from orders o
+            where o.id = %s and o.org_id = %s
+            """,
+            (order_id, org),
+        )
+        if not rows:
+            return {"error": "Order not found"}, 404
+        order = rows[0]
+
+        items = db.query(
+            f"""
+            select {_ORDER_ITEM_COLUMNS}
+            from order_items oi
+            where oi.order_id = %s
+            """,
+            (order_id,),
+        )
+        shipments = db.query(
+            """
+            select s.id, s.order_id, s.status, s.shipping_cost,
+                   s.destination_address_line_1, s.destination_city,
+                   s.destination_state, s.destination_postal_code
+            from shipments s
+            where s.order_id = %s
+            """,
+            (order_id,),
+        )
+        box_items = db.query(
+            """
+            select sbi.order_item_id, sbi.quantity, s.order_id
+            from shipment_box_items sbi
+            join shipment_boxes sb on sb.id = sbi.shipment_box_id
+            join shipments s on s.id = sb.shipment_id
+            where s.order_id = %s
+            """,
+            (order_id,),
+        )
+        payments = db.query(
+            """
+            select order_id, amount, received_on
+            from order_payments
+            where order_id = %s
+            order by received_on
+            """,
+            (order_id,),
+        )
+        customers = db.query(
+            """
+            select c.id, c.name, c.status
+            from customers c
+            where c.id = %s and c.org_id = %s
+            """,
+            (order["customer_id"], org),
+        )
+        item_ids = [str(row["inventory_item_id"]) for row in items]
+        inventory = (
+            db.query(
+                f"{_INVENTORY_LOOKUP_SQL} where i.id = any(%s::uuid[])",
+                (item_ids,),
+            )
+            if item_ids
+            else []
+        )
+
+        [built] = order_logic.build_orders_response_for_shipments(
+            [order],
+            {str(row["id"]): row for row in customers},
+            {str(order["id"]): items},
+            {str(row["id"]): row for row in inventory},
+            {str(order["id"]): shipments},
+            {str(order["id"]): box_items},
+            {str(order["id"]): payments},
+        )
+
+        addresses = _load_addresses([order["customer_id"]])
+        by_kind = addresses.get(str(order["customer_id"]), {})
+        built["notes"] = order.get("notes")
+        built["shipping_address"] = _serialize_address(by_kind.get("shipping"))
+        built["billing_address"] = _serialize_address(by_kind.get("billing"))
+        built["payments"] = [
+            {
+                "amount": float(payment["amount"]),
+                "received_on": _iso(payment["received_on"]),
+            }
+            for payment in payments
+        ]
+        return {"data": built}, 200
+
+    except pg_errors.InvalidTextRepresentation:
+        return {"error": "Order not found"}, 404
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to retrieve order")
+        return {"error": "Unable to retrieve order"}, 500
+
+
+@app.post("/api/orders")
+@login_required
+def create_order():
+    """Create an order, reserve its stock and compute its totals (ORD-006/010).
+
+    The customer must exist and have a complete shipping address (GEN-028).
+    The subtotal is the server-side inventory price times the requested
+    quantity; the client cannot set a line cost, total or shipping cost.
+    """
+    payload, error = _validate_order_payload(request.get_json(silent=True) or {})
+    if error:
+        return {"error": error}, 400
+
+    try:
+        with db.transaction() as cur:
+            cur.execute(
+                """
+                select c.id, c.name, c.status
+                from customers c
+                where c.id = %s and c.org_id = %s
+                """,
+                (payload["customer_id"], g.user["org_id"]),
+            )
+            customer = cur.fetchone()
+            if customer is None:
+                raise _OrderRuleError(404, {"error": "Customer not found"})
+
+            cur.execute(
+                """
+                select address_line_1
+                from customer_addresses
+                where customer_id = %s and kind = 'shipping'
+                """,
+                (customer["id"],),
+            )
+            address = cur.fetchone()
+            if address is None or not _text(address.get("address_line_1")):
+                raise _OrderRuleError(
+                    400,
+                    {
+                        "error": (
+                            "Add a complete shipping address before taking "
+                            "an order"
+                        )
+                    },
+                )
+
+            item_ids = [line["inventory_item_id"] for line in payload["lines"]]
+            cur.execute(
+                f"{_INVENTORY_LOOKUP_SQL} where i.id = any(%s::uuid[])",
+                (item_ids,),
+            )
+            inventory_by_id = {
+                str(row["id"]): row for row in cur.fetchall()
+            }
+            if any(item_id not in inventory_by_id for item_id in item_ids):
+                raise _OrderRuleError(
+                    400,
+                    {"error": "An order line names an unknown inventory item"},
+                )
+
+            priced = _price_lines(payload["lines"], inventory_by_id)
+            subtotal = order_logic.compute_order_totals(priced)
+            total = subtotal  # no shipping has been incurred at entry
+            allowed, limit = order_logic.check_order_limit(
+                customer["status"], total
+            )
+            if not allowed:
+                raise _OrderRuleError(
+                    400,
+                    {
+                        "error": (
+                            f"This {customer['status']} customer is limited "
+                            f"to ${limit:.2f} per order; this order totals "
+                            f"${total:.2f}"
+                        ),
+                        "limit": float(limit),
+                        "total": float(total),
+                    },
+                )
+
+            cur.execute(
+                """
+                insert into orders
+                    (org_id, customer_id, status, notes,
+                     requested_shipping_type, requested_receipt_date,
+                     expected_ship_date, subtotal_amount, shipping_cost,
+                     total_amount, created_by)
+                values (%s, %s, 'processing'::public.order_status, %s, %s,
+                        %s, %s, %s, 0, %s, %s)
+                returning id, order_number
+                """,
+                (
+                    g.user["org_id"],
+                    customer["id"],
+                    payload["notes"],
+                    payload["requested_shipping_type"],
+                    payload["requested_receipt_date"],
+                    payload["expected_ship_date"],
+                    subtotal,
+                    total,
+                    g.user["id"],
+                ),
+            )
+            order = cur.fetchone()
+
+            expected_dates = _expected_dates_for(cur, item_ids)
+            shortages = _reserve_lines(cur, order["id"], priced, expected_dates)
+            if shortages:
+                raise _OrderRuleError(
+                    409,
+                    {"error": "Insufficient inventory", "shortage": shortages},
+                )
+
+        return {
+            "message": "Order created",
+            "data": {
+                "id": str(order["id"]),
+                "order_number": order.get("order_number"),
+                "status": "processing",
+                "subtotal_amount": str(subtotal),
+                "shipping_cost": "0.00",
+                "total_amount": str(total),
+            },
+        }, 201
+
+    except _OrderRuleError as exc:
+        return exc.payload, exc.status_code
+    except pg_errors.InvalidTextRepresentation:
+        return {"error": "Customer not found"}, 404
+    except pg_errors.CheckViolation:
+        return {"error": "Inventory reservation failed"}, 409
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to create order")
+        return {"error": "Unable to create order"}, 502
+
+
+@app.patch("/api/orders/<order_id>")
+@login_required
+@require_role("admin")
+def update_order(order_id):
+    """Modify an order (GEN-029). Line changes are refused after shipment.
+
+    A post-shipment modification still bills the shipping already incurred
+    (ORD-014) — never a client-supplied cost.
+    """
+    payload, error = _validate_order_payload(
+        request.get_json(silent=True) or {}, require_lines=False
+    )
+    if error:
+        return {"error": error}, 400
+
+    try:
+        with db.transaction() as cur:
+            cur.execute(
+                f"""
+                select {_ORDER_COLUMNS}, c.status as customer_status
+                from orders o
+                join customers c on c.id = o.customer_id
+                where o.id = %s and o.org_id = %s
+                """,
+                (order_id, g.user["org_id"]),
+            )
+            order = cur.fetchone()
+            if order is None:
+                raise _OrderRuleError(404, {"error": "Order not found"})
+            if order["status"] == "cancelled":
+                raise _OrderRuleError(
+                    409, {"error": "A cancelled order cannot be modified"}
+                )
+
+            cur.execute(
+                f"""
+                select {_ORDER_ITEM_COLUMNS}
+                from order_items oi
+                where oi.order_id = %s
+                """,
+                (order_id,),
+            )
+            existing_items = cur.fetchall()
+            cur.execute(
+                """
+                select s.id, s.status, s.shipping_cost
+                from shipments s
+                where s.order_id = %s
+                """,
+                (order_id,),
+            )
+            shipments = cur.fetchall()
+            cur.execute(
+                """
+                select sbi.order_item_id, sbi.quantity
+                from shipment_box_items sbi
+                join shipment_boxes sb on sb.id = sbi.shipment_box_id
+                join shipments s on s.id = sb.shipment_id
+                where s.order_id = %s
+                """,
+                (order_id,),
+            )
+            box_items = cur.fetchall()
+            shipped = sum(int(row["quantity"]) for row in box_items)
+
+            subtotal = order_logic._money(order.get("subtotal_amount"))
+            if payload["lines"] is not None:
+                if shipped > 0:
+                    raise _OrderRuleError(
+                        409,
+                        {
+                            "error": (
+                                "Order lines cannot change after part of the "
+                                "order has shipped"
+                            )
+                        },
+                    )
+
+                item_ids = [
+                    line["inventory_item_id"] for line in payload["lines"]
+                ]
+                cur.execute(
+                    f"{_INVENTORY_LOOKUP_SQL} where i.id = any(%s::uuid[])",
+                    (item_ids,),
+                )
+                inventory_by_id = {
+                    str(row["id"]): row for row in cur.fetchall()
+                }
+                if any(item_id not in inventory_by_id for item_id in item_ids):
+                    raise _OrderRuleError(
+                        400,
+                        {"error": "An order line names an unknown inventory item"},
+                    )
+
+                priced = _price_lines(payload["lines"], inventory_by_id)
+                subtotal = order_logic.compute_order_totals(priced)
+                allowed, limit = order_logic.check_order_limit(
+                    order.get("customer_status", "ok"), subtotal
+                )
+                if not allowed:
+                    raise _OrderRuleError(
+                        400,
+                        {
+                            "error": (
+                                f"This customer is limited to ${limit:.2f} "
+                                f"per order; this order totals ${subtotal:.2f}"
+                            ),
+                            "limit": float(limit),
+                            "total": float(subtotal),
+                        },
+                    )
+
+                _release_reservations(cur, order_id)
+                cur.execute(
+                    "delete from order_items where order_id = %s", (order_id,)
+                )
+                expected_dates = _expected_dates_for(cur, item_ids)
+                shortages = _reserve_lines(
+                    cur, order_id, priced, expected_dates
+                )
+                if shortages:
+                    raise _OrderRuleError(
+                        409,
+                        {
+                            "error": "Insufficient inventory",
+                            "shortage": shortages,
+                        },
+                    )
+
+            billing = order_logic.apply_ord_014_post_shipment_billing(
+                {
+                    "status": order["status"],
+                    "subtotal_amount": str(subtotal),
+                    "billed_shipping_amount": str(
+                        order.get("billed_shipping_amount") or "0.00"
+                    ),
+                    "shipped_quantity": shipped,
+                },
+                shipments,
+                action="modify",
+            )
+
+            cur.execute(
+                """
+                update orders
+                   set notes = coalesce(%s, notes),
+                       requested_shipping_type = coalesce(%s, requested_shipping_type),
+                       requested_receipt_date = coalesce(%s, requested_receipt_date),
+                       expected_ship_date = coalesce(%s, expected_ship_date),
+                       subtotal_amount = %s,
+                       shipping_cost = %s,
+                       billed_shipping_amount = %s,
+                       shipping_adjustment_amount = %s,
+                       total_amount = %s
+                 where id = %s and org_id = %s
+                returning id
+                """,
+                (
+                    payload["notes"],
+                    payload["requested_shipping_type"],
+                    payload["requested_receipt_date"],
+                    payload["expected_ship_date"],
+                    subtotal,
+                    billing["shipping_cost"],
+                    billing["billed_shipping_amount"],
+                    billing["shipping_adjustment_amount"],
+                    billing["total_amount"],
+                    order_id,
+                    g.user["org_id"],
+                ),
+            )
+            if cur.fetchone() is None:
+                raise _OrderRuleError(404, {"error": "Order not found"})
+
+        return {
+            "message": "Order updated",
+            "data": {
+                "id": str(order_id),
+                "subtotal_amount": str(subtotal),
+                "shipping_cost": billing["shipping_cost"],
+                "total_amount": billing["total_amount"],
+                "shipping_adjustment_amount": billing[
+                    "shipping_adjustment_amount"
+                ],
+            },
+        }, 200
+
+    except _OrderRuleError as exc:
+        return exc.payload, exc.status_code
+    except pg_errors.InvalidTextRepresentation:
+        return {"error": "Order not found"}, 404
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to update order")
+        return {"error": "Unable to update order"}, 502
+
+
+@app.post("/api/orders/<order_id>/cancel")
+@login_required
+@require_role("admin")
+def cancel_order(order_id):
+    """Cancel an unfinished order and restore the previous state (GEN-031/032).
+
+    An unshipped order releases its reservations and zeroes its totals. A
+    partially shipped order releases the unshipped balance and bills the
+    shipping already incurred (ORD-014).
+    """
+    try:
+        with db.transaction() as cur:
+            cur.execute(
+                f"""
+                select {_ORDER_COLUMNS}
+                from orders o
+                where o.id = %s and o.org_id = %s
+                """,
+                (order_id, g.user["org_id"]),
+            )
+            order = cur.fetchone()
+            if order is None:
+                raise _OrderRuleError(404, {"error": "Order not found"})
+            if order["status"] == "cancelled":
+                raise _OrderRuleError(
+                    409, {"error": "Order is already cancelled"}
+                )
+
+            cur.execute(
+                """
+                select s.id, s.status, s.shipping_cost
+                from shipments s
+                where s.order_id = %s
+                """,
+                (order_id,),
+            )
+            shipments = cur.fetchall()
+            cur.execute(
+                """
+                select sbi.order_item_id, sbi.quantity
+                from shipment_box_items sbi
+                join shipment_boxes sb on sb.id = sbi.shipment_box_id
+                join shipments s on s.id = sb.shipment_id
+                where s.order_id = %s
+                """,
+                (order_id,),
+            )
+            box_items = cur.fetchall()
+            shipped = sum(int(row["quantity"]) for row in box_items)
+
+            _release_reservations(cur, order_id)
+
+            billing = order_logic.apply_ord_014_post_shipment_billing(
+                {
+                    "status": order["status"],
+                    "subtotal_amount": str(
+                        order.get("subtotal_amount") or "0.00"
+                    ),
+                    "billed_shipping_amount": str(
+                        order.get("billed_shipping_amount") or "0.00"
+                    ),
+                    "shipped_quantity": shipped,
+                },
+                shipments,
+                action="cancel",
+            )
+
+            cur.execute(
+                """
+                update orders
+                   set status = 'cancelled'::public.order_status,
+                       shipping_cost = %s,
+                       billed_shipping_amount = %s,
+                       shipping_adjustment_amount = %s,
+                       total_amount = %s
+                 where id = %s and org_id = %s
+                returning id
+                """,
+                (
+                    billing["shipping_cost"],
+                    billing["billed_shipping_amount"],
+                    billing["shipping_adjustment_amount"],
+                    billing["total_amount"],
+                    order_id,
+                    g.user["org_id"],
+                ),
+            )
+            if cur.fetchone() is None:
+                raise _OrderRuleError(404, {"error": "Order not found"})
+
+        return {
+            "message": "Order cancelled",
+            "data": {
+                "id": str(order_id),
+                "status": "cancelled",
+                "shipping_cost": billing["shipping_cost"],
+                "total_amount": billing["total_amount"],
+            },
+        }, 200
+
+    except _OrderRuleError as exc:
+        return exc.payload, exc.status_code
+    except pg_errors.InvalidTextRepresentation:
+        return {"error": "Order not found"}, 404
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to cancel order")
+        return {"error": "Unable to cancel order"}, 502
+
+
+@app.post("/api/orders/<order_id>/payments")
+@login_required
+@require_role("admin")
+def record_order_payment(order_id):
+    """Record a payment date and push it to the order's shipments (ORD-015)."""
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return {"error": "Enter a payment date"}, 400
+
+    received_on, error = _parse_optional_date(data.get("received_on"), "received_on")
+    if error:
+        return {"error": error}, 400
+    if received_on is None:
+        return {"error": "A payment date is required"}, 400
+
+    try:
+        amount = float(data.get("amount") or 0)
+    except (TypeError, ValueError):
+        return {"error": "Payment amount must be a number"}, 400
+    if amount < 0:
+        return {"error": "Payment amount cannot be negative"}, 400
+
+    try:
+        with db.transaction() as cur:
+            cur.execute(
+                "select id from orders where id = %s and org_id = %s",
+                (order_id, g.user["org_id"]),
+            )
+            if cur.fetchone() is None:
+                raise _OrderRuleError(404, {"error": "Order not found"})
+
+            cur.execute(
+                """
+                insert into order_payments
+                    (order_id, amount, received_on, notes, recorded_by)
+                values (%s, %s, %s, %s, %s)
+                returning id
+                """,
+                (
+                    order_id,
+                    amount,
+                    received_on,
+                    _text(data.get("notes")) or None,
+                    g.user["id"],
+                ),
+            )
+            payment = cur.fetchone()
+
+            cur.execute(
+                """
+                select max(received_on) as latest
+                from order_payments
+                where order_id = %s
+                """,
+                (order_id,),
+            )
+            latest = (cur.fetchone() or {}).get("latest") or received_on
+
+            cur.execute(
+                """
+                update orders
+                   set payment_received_at = %s::timestamptz
+                 where id = %s and org_id = %s
+                """,
+                (latest, order_id, g.user["org_id"]),
+            )
+            cur.execute(
+                """
+                update shipments
+                   set payment_received_at = %s::timestamptz
+                 where order_id = %s
+                """,
+                (latest, order_id),
+            )
+
+        return {
+            "message": "Payment recorded",
+            "data": {
+                "id": str(payment["id"]),
+                "received_on": _iso(received_on),
+                "amount": amount,
+            },
+        }, 201
+
+    except _OrderRuleError as exc:
+        return exc.payload, exc.status_code
+    except pg_errors.InvalidTextRepresentation:
+        return {"error": "Order not found"}, 404
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to record payment")
+        return {"error": "Unable to record payment"}, 502
+
+
+@app.post("/api/orders/availability")
+@login_required
+def order_availability():
+    """Check stock for proposed lines without reserving it (ORD-008/009)."""
+    data = request.get_json(silent=True) or {}
+    lines, error = _validate_order_lines(
+        data.get("lines") if isinstance(data, dict) else None
+    )
+    if error:
+        return {"error": error}, 400
+
+    try:
+        item_ids = [line["inventory_item_id"] for line in lines]
+        inventory = db.query(
+            """
+            select id, quantity_on_hand, quantity_committed, quantity_available
+            from inventory_items
+            where id = any(%s::uuid[])
+            """,
+            (item_ids,),
+        )
+        inventory_by_id = {str(row["id"]): row for row in inventory}
+
+        receipts = db.query(
+            """
+            select inventory_item_id, min(expected_date) as expected_date
+            from planned_receipts
+            where inventory_item_id = any(%s::uuid[]) and status = 'planned'
+            group by inventory_item_id
+            """,
+            (item_ids,),
+        )
+        expected_dates = {
+            str(row["inventory_item_id"]): row["expected_date"]
+            for row in receipts
+        }
+
+        data = []
+        for line in lines:
+            item_id = line["inventory_item_id"]
+            inv = inventory_by_id.get(item_id, {})
+            on_hand = int(inv.get("quantity_on_hand", 0))
+            committed = int(inv.get("quantity_committed", 0))
+            available = int(inv.get("quantity_available", on_hand - committed))
+            requested = int(line["quantity"])
+            data.append(
+                {
+                    "inventory_item_id": item_id,
+                    "requested_quantity": requested,
+                    "available_quantity": available,
+                    "sufficient": requested <= available,
+                    "expected_date": _iso(expected_dates.get(item_id)),
+                }
+            )
+        return {"data": data}, 200
+
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to check inventory availability")
+        return {"error": "Unable to check inventory availability"}, 500
+
+
+@app.post("/api/orders/shortage-ticket")
+@login_required
+def request_shortage_ticket():
+    """Let the user raise a trouble ticket when stock is short (ORD-011).
+
+    The trigger is user-requested, not automatic; C5 owns the ticket's
+    lifecycle, and this writes the persistence row so the problem is recorded.
+    """
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return {"error": "A customer and at least one line are required"}, 400
+
+    customer_id = _text(data.get("customer_id"))
+    if not customer_id:
+        return {"error": "A customer is required"}, 400
+    lines, error = _validate_order_lines(data.get("lines"))
+    if error:
+        return {"error": error}, 400
+
+    description = _text(data.get("description")) or (
+        "Order could not be taken because inventory is insufficient: "
+        + ", ".join(
+            f"{line['quantity']} of item {line['inventory_item_id']}"
+            for line in lines
+        )
+    )
+
+    try:
+        with db.transaction() as cur:
+            cur.execute(
+                """
+                insert into trouble_tickets
+                    (org_id, title, description, priority, created_by)
+                values (%s, %s, %s, 'high'::public.ticket_priority, %s)
+                returning id, ticket_number
+                """,
+                (
+                    g.user["org_id"],
+                    "Shortage on a new order",
+                    description,
+                    g.user["id"],
+                ),
+            )
+            ticket = cur.fetchone()
+
+        return {
+            "message": "Trouble ticket created",
+            "data": {
+                "id": str(ticket["id"]),
+                "ticket_number": ticket.get("ticket_number"),
+            },
+        }, 201
+
+    except pg_errors.InvalidTextRepresentation:
+        return {"error": "Customer not found"}, 404
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to create the shortage ticket")
+        return {"error": "Unable to create the shortage ticket"}, 502
 
 
 if __name__ == "__main__":

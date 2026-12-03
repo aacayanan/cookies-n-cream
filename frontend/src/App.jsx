@@ -10,6 +10,8 @@ import Customers from "./pages/Customers";
 import CustomerNew from "./pages/CustomerNew";
 import CustomerDetail from "./pages/CustomerDetail";
 import Orders from "./pages/Orders";
+import OrderNew from "./pages/OrderNew";
+import OrderDetail from "./pages/OrderDetail";
 import Inventory from "./pages/Inventory";
 import Shipments from "./pages/Shipments";
 import ShipmentNew from "./pages/ShipmentNew";
@@ -41,6 +43,8 @@ function App() {
           <Route path="/customers/new" element={<CustomerNew />} />
           <Route path="/customers/:id" element={<CustomerDetail />} />
           <Route path="/orders" element={<Orders />} />
+          <Route path="/orders/new" element={<OrderNew />} />
+          <Route path="/orders/:id" element={<OrderDetail />} />
           <Route path="/inventory" element={<Inventory />} />
           <Route path="/shipments" element={<Shipments />} />
           <Route path="/shipments/new" element={<ShipmentNew />} />

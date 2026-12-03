@@ -463,6 +463,77 @@ and may be revised once DEC-010 is decided).
 
 ---
 
+## DEC-023 — C3 order lifecycle, reservations, limits and roles
+
+**Status:** Approved · **Date:** 2026-12-02 · **Approver:** aacayanan (C3 planning session)
+
+**Decision:** C3 needs concrete rules that DEC-006/008/009/010 leave open. This
+records the interim interpretation, in the same spirit as DEC-021/022.
+
+### Order lifecycle
+
+- **Order status stays the baseline enum** (`pending`, `processing`,
+  `ready_to_ship`, `shipped`, `delivered`, `cancelled`). A created order is
+  `processing` because its stock is reserved. Cancelling sets `cancelled`.
+- **Full-vs-partial shipment and `shipped`/`delivered` are derived for display**
+  from `shipment_box_items.quantity` against `order_items.quantity`; no
+  `partially_shipped` value is stored and no second transition table is added.
+  Shipment transitions remain in `backend/shipment_logic.py` (DEC-022).
+- **Order status does not drive shipment status.** The two are independent:
+  shipments follow their own table, orders display shipment progress.
+
+### Reservations (ORD-008/009/010)
+
+- **`inventory_reservations` is the auditable per-line record**; the atomic
+  lockable counter remains `inventory_items.quantity_committed`. A reservation
+  row carries the reserved quantity and how much a shipment has consumed.
+- **The reservation predicate is the conditional UPDATE** documented in the C1
+  schema: `... set quantity_committed = quantity_committed + :n where id = :id
+  and quantity_on_hand - quantity_committed >= :n`. Postgres re-evaluates it
+  after the row lock, so two concurrent reservations cannot both take the same
+  available stock.
+- **No backorders (DEC-008 open):** an order reserves its full requested
+  quantity or is rejected. A shortage response carries the available quantity
+  and `min(planned_receipts.expected_date)` for the item (ORD-009).
+- **A partial shipment consumes only the shipped quantity**; the unshipped
+  balance stays committed. A cancellation releases the remaining reserved
+  quantity and restores the counter (GEN-031/032).
+
+### Totals and limits (ORD-006/012)
+
+- **Line price is the server-side `inventory_items.unit_price`.** A
+  client-supplied line cost, subtotal, shipping cost or total is ignored.
+- **Shipping is 0 at order entry.** It becomes the sum of
+  `shipments.shipping_cost` once C4 creates a shipment, matching DEC-021's
+  rate-derived rule. The order total is `subtotal + shipping`.
+- **The status limit applies to the order total:** `preferred` unlimited,
+  `ok` ≤ $3,000, `shaky` ≤ $500 (ORD-012). At entry shipping is 0, so the limit
+  is checked against the line subtotal; a later shipment adds the incurred
+  shipping to the displayed total.
+
+### Payments (ORD-015)
+
+- **`order_payments` records the date(s) and amount(s)** (DEC-009's accounting
+  detail stays open). The latest date mirrors to `orders.payment_received_at`
+  and every shipment on the order, so C4's retention trigger has its milestone.
+
+### Roles (DEC-002)
+
+- **Members create and read their own organization's orders; modify, cancel and
+  payment recording are admin-only.** Cancellation by a member goes through a
+  trouble ticket, as DEC-002 frames it.
+- **The shortage ticket is user-requested, not automatic** (ORD-011). C3 writes
+  the persistence row; C5 owns the ticket lifecycle.
+
+**Affected requirements:** ORD-003/005/006/008–012/015, GEN-028/031/032.
+**Affected tickets:** C3, and C4 for the reservation consumption and ORD-014
+billing it consumes.
+
+**Still open:** DEC-006 (units/price basis), DEC-008 (backorders), DEC-009
+(invoice due dates/allocations), DEC-010 (order status transitions).
+
+---
+
 ## Cross-references
 
 | Decision | Blocks | Resolves |
@@ -476,3 +547,4 @@ and may be revised once DEC-010 is decided).
 | DEC-020 | C2 customer search | GEN-014 wildcard syntax (audit-brief DEC-005 collision) |
 | DEC-021 | C3 reservation consumption, C5 ticket model, C6 reports | SHP-002–SHP-011 model, DEC-007/009/011 interim |
 | DEC-022 | C5 ticket triggers | DEC-002 shipment row, DEC-010 interim |
+| DEC-023 | C3 order lifecycle, reservations, limits, payments | ORD-003/005/006/008–012/015, GEN-028/031/032 |

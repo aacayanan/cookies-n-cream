@@ -107,7 +107,14 @@ http://127.0.0.1:5000
 | POST | `/api/customers` | Creates a customer (admin only) | Yes |
 | PUT | `/api/customers/<id>` | Updates a customer and its addresses (admin only) | Yes |
 | DELETE | `/api/customers/<id>` | Deletes a customer (admin only; 409 when orders reference it) | Yes |
-| GET | `/api/orders` | Lists the organization's orders with their lines (a read-only enabler for shipment creation) | Yes |
+| GET | `/api/orders` | Lists the organization's orders with lines, totals, payment dates and fulfillment | Yes |
+| GET | `/api/orders/<id>` | One order with lines, addresses, payments and shipments | Yes |
+| POST | `/api/orders` | Creates an order, prices it server-side and reserves its stock (both roles) | Yes |
+| PATCH | `/api/orders/<id>` | Edits order metadata/lines; bills incurred shipping after shipment (admin only) | Yes |
+| POST | `/api/orders/<id>/cancel` | Cancels an unfinished order and releases its reservations (admin only) | Yes |
+| POST | `/api/orders/<id>/payments` | Records a payment date and syncs it to the order's shipments (admin only) | Yes |
+| POST | `/api/orders/availability` | Read-only stock check with available quantity and expected replenishment date | Yes |
+| POST | `/api/orders/shortage-ticket` | Raises a user-requested trouble ticket when stock is short | Yes |
 | GET | `/api/shipments` | Lists the organization's shipments; filters for customer, city, address, status and dates | Yes |
 | GET | `/api/shipments/<id>` | One shipment with its boxes, activity history and loss/damage records | Yes |
 | POST | `/api/shipments` | Creates a shipment with its boxes (admin only) | Yes |
@@ -153,12 +160,19 @@ Shipment status information is retained until 30 days past the later of full
 delivery and receipt of payment; a database trigger refuses the deletion
 before then, and the API answers with a `409` rather than a `500`.
 
-**Two C4 acceptance criteria are blocked on C3** (order entry and
-reservations), which is not built yet: consuming order reservations when a
-partial shipment is created, and billing shipping charges already incurred
-when a shipped order is modified or cancelled (ORD-014). The data both need
-ships now — the shipped quantity per order line and the rate-derived shipping
-cost — so C3 can consume it without redesigning the model. See DEC-021.
+Orders are scoped to the caller's organization. Both roles create and read
+orders; modifying, cancelling and recording payments are admin-only. An order
+carries multiple inventory lines, a requested shipping type, desired-receipt
+and expected-ship dates, and server-computed totals — a client-supplied price,
+total or shipping cost is ignored. Entry reserves the requested stock
+atomically (the conditional `quantity_committed` update plus an auditable
+`inventory_reservations` row); a shortage returns the available quantity and
+the next planned-receipt date, and the user may raise a trouble ticket.
+Order-size limits follow the customer status: preferred unlimited, OK up to
+$3,000, shaky up to $500. Cancelling an unfinished order releases its
+reservations; cancelling or modifying after shipment bills the shipping
+already incurred (ORD-014), and a recorded payment date is mirrored to the
+order's shipments for retention (ORD-015). See DEC-023.
 
 Test the health endpoint:
 
