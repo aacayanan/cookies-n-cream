@@ -2957,6 +2957,8 @@ def create_order():
         return {"error": error}, 400
 
     try:
+        # GEN-011: the org's order limits (admins can change them).
+        limits = org_order_limits(g.user["org_id"])
         with db.transaction() as cur:
             cur.execute(
                 """
@@ -3008,7 +3010,7 @@ def create_order():
             subtotal = order_logic.compute_order_totals(priced)
             total = subtotal  # no shipping has been incurred at entry
             allowed, limit = order_logic.check_order_limit(
-                customer["status"], total
+                customer["status"], total, limits
             )
             if not allowed:
                 raise _OrderRuleError(
@@ -3098,6 +3100,8 @@ def update_order(order_id):
         return {"error": error}, 400
 
     try:
+        # GEN-011: the org's order limits (admins can change them).
+        limits = org_order_limits(g.user["org_id"])
         with db.transaction() as cur:
             cur.execute(
                 f"""
@@ -3179,7 +3183,7 @@ def update_order(order_id):
                 priced = _price_lines(payload["lines"], inventory_by_id)
                 subtotal = order_logic.compute_order_totals(priced)
                 allowed, limit = order_logic.check_order_limit(
-                    order.get("customer_status", "ok"), subtotal
+                    order.get("customer_status", "ok"), subtotal, limits
                 )
                 if not allowed:
                     raise _OrderRuleError(
@@ -3861,16 +3865,181 @@ def reset_value_list(list_key):
         return {"error": "Unable to reset value list"}, 502
 
 
+# --- Validation settings (C6, GEN-011) ----------------------------------------
+# Business-rule parameters an organization's admins can change without a code
+# change. The defaults live here; validation_settings stores only the values
+# an org changed. Everyone reads; only admins write (enforced here).
+
+VALIDATION_SETTINGS = {
+    "order_limit.ok": {
+        "label": "Order limit: OK customers",
+        "description": "Largest order total, in dollars, for a customer with OK status (ORD-012).",
+        "default": Decimal("3000.00"),
+        "min": Decimal("0"),
+        "max": Decimal("1000000"),
+        "integer": False,
+        "unit": "dollars",
+    },
+    "order_limit.shaky": {
+        "label": "Order limit: Shaky customers",
+        "description": "Largest order total, in dollars, for a customer with Shaky status (ORD-012).",
+        "default": Decimal("500.00"),
+        "min": Decimal("0"),
+        "max": Decimal("1000000"),
+        "integer": False,
+        "unit": "dollars",
+    },
+    "invoice.terms_days": {
+        "label": "Invoice payment terms",
+        "description": "Days after the order date that payment is due; drives due dates and days overdue (ORD-016).",
+        "default": Decimal("30"),
+        "min": Decimal("0"),
+        "max": Decimal("365"),
+        "integer": True,
+        "unit": "days",
+    },
+}
+
+
+def get_validation_settings(org_id):
+    """{key: Decimal} for every setting, the org's value or the default."""
+    values = {key: spec["default"] for key, spec in VALIDATION_SETTINGS.items()}
+    rows = db.query(
+        "select setting_key, value from validation_settings where org_id = %s",
+        (org_id,),
+    )
+    for row in rows:
+        if row["setting_key"] in values:
+            values[row["setting_key"]] = Decimal(str(row["value"]))
+    return values
+
+
+def org_order_limits(org_id):
+    """The org's per-status order limits, in order_logic.ORDER_LIMITS shape."""
+    values = get_validation_settings(org_id)
+    return {
+        "ok": values["order_limit.ok"],
+        "shaky": values["order_limit.shaky"],
+        "preferred": None,  # preferred customers are unlimited (ORD-012)
+    }
+
+
+def _serialize_setting(key, value):
+    spec = VALIDATION_SETTINGS[key]
+    as_number = int if spec["integer"] else float
+    return {
+        "key": key,
+        "label": spec["label"],
+        "description": spec["description"],
+        "unit": spec["unit"],
+        "integer": spec["integer"],
+        "min": as_number(spec["min"]),
+        "max": as_number(spec["max"]),
+        "default": as_number(spec["default"]),
+        "value": as_number(value),
+        "customized": value != spec["default"],
+    }
+
+
+def _parse_setting_value(key, raw):
+    """(Decimal, None) or (None, error message) for a PUT body value."""
+    spec = VALIDATION_SETTINGS[key]
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+        return None, "value must be a number"
+    try:
+        value = Decimal(str(raw).strip())
+    except Exception:
+        return None, "value must be a number"
+    if not value.is_finite():
+        return None, "value must be a number"
+    if spec["integer"] and value != value.to_integral_value():
+        return None, "value must be a whole number"
+    if value < spec["min"] or value > spec["max"]:
+        return None, f"value must be between {spec['min']} and {spec['max']}"
+    if value.as_tuple().exponent < -2:
+        return None, "value can have at most two decimal places"
+    return value, None
+
+
+@app.get("/api/settings/validation")
+@login_required
+def list_validation_settings():
+    try:
+        values = get_validation_settings(g.user["org_id"])
+        return {
+            "data": [_serialize_setting(key, values[key]) for key in VALIDATION_SETTINGS]
+        }, 200
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to load validation settings")
+        return {"error": "Unable to load validation settings"}, 500
+
+
+@app.put("/api/settings/validation/<setting_key>")
+@login_required
+@require_role("admin")
+def update_validation_setting(setting_key):
+    if setting_key not in VALIDATION_SETTINGS:
+        return {"error": "Unknown setting"}, 404
+    payload = request.get_json(silent=True) or {}
+    raw = payload.get("value") if isinstance(payload, dict) else None
+    value, error = _parse_setting_value(setting_key, raw)
+    if error:
+        return {"error": error}, 400
+
+    try:
+        db.query(
+            """
+            insert into validation_settings (org_id, setting_key, value, updated_by)
+            values (%s, %s, %s, %s)
+            on conflict (org_id, setting_key) do update
+               set value = excluded.value,
+                   updated_by = excluded.updated_by
+            """,
+            (g.user["org_id"], setting_key, value, g.user["id"]),
+        )
+        return {
+            "message": "Setting updated",
+            "data": _serialize_setting(setting_key, value),
+        }, 200
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to update validation setting")
+        return {"error": "Unable to update validation setting"}, 502
+
+
+@app.delete("/api/settings/validation/<setting_key>")
+@login_required
+@require_role("admin")
+def reset_validation_setting(setting_key):
+    if setting_key not in VALIDATION_SETTINGS:
+        return {"error": "Unknown setting"}, 404
+    try:
+        db.query(
+            "delete from validation_settings where org_id = %s and setting_key = %s",
+            (g.user["org_id"], setting_key),
+        )
+        return "", 204
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to reset validation setting")
+        return {"error": "Unable to reset validation setting"}, 502
+
+
 # --- Outstanding invoices report (C6, ORD-016) ---------------------------------
 # One row per order with a balance: total_amount minus the payments recorded in
 # order_payments. Sorted by customer, then due date (ORD-016). The customer and
 # as-of date filters give the "parts" view GEN-018 asks for.
 #
 # Interim rule, pending DEC-009 (invoice due dates are still undecided): the
-# invoice date is the order date and payment is due INVOICE_TERMS_DAYS later.
-# Change it here if DEC-009 settles on something else.
+# invoice date is the order date and payment is due a number of days later.
+# The number of days is the org's "invoice.terms_days" validation setting
+# (GEN-011, default 30); INVOICE_TERMS_DAYS is that default.
 
-INVOICE_TERMS_DAYS = 30
+INVOICE_TERMS_DAYS = int(VALIDATION_SETTINGS["invoice.terms_days"]["default"])
 
 
 def _parse_as_of(value):
@@ -3947,8 +4116,13 @@ def report_outstanding_invoices():
             params.append(customer_id)
         sql += " order by c.name, o.created_at, o.order_number"
 
+        terms_days = int(
+            get_validation_settings(g.user["org_id"])["invoice.terms_days"]
+        )
         rows = db.query(sql, tuple(params))
-        invoices = [build_outstanding_invoice(row, as_of) for row in rows]
+        invoices = [
+            build_outstanding_invoice(row, as_of, terms_days) for row in rows
+        ]
 
         # Per-customer subtotals, in the same customer order as the lines.
         customers = {}
@@ -3971,7 +4145,7 @@ def report_outstanding_invoices():
         return {
             "data": {
                 "as_of": as_of.isoformat(),
-                "terms_days": INVOICE_TERMS_DAYS,
+                "terms_days": terms_days,
                 "invoices": invoices,
                 "customers": [
                     {**entry, "amount_due": float(entry["amount_due"])}

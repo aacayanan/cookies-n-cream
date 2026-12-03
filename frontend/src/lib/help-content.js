@@ -27,7 +27,7 @@ export const SCREEN_HELP = {
   },
   "outstanding-invoices": {
     title: "Outstanding invoices",
-    body: "Orders with an unpaid balance, sorted by customer. Amount due is the order total minus recorded payments. Payment is due 30 days after the order date; days overdue counts from the due date to the As of date. Filter by customer or change the As of date, then Print / Preview.",
+    body: "Orders with an unpaid balance, sorted by customer. Amount due is the order total minus recorded payments. Payment is due a set number of days after the order date (30 unless an admin changed it under Validation Settings); days overdue counts from the due date to the As of date. Filter by customer or change the As of date, then Print / Preview.",
   },
   "inventory-disposition": {
     title: "Inventory disposition",
@@ -43,11 +43,15 @@ export const SCREEN_HELP = {
   },
   "order-new": {
     title: "New order",
-    body: "Choose the customer, then add one line per item. Stock is reserved when the order is saved. Order totals are limited by customer status: Preferred has no limit, OK up to $3,000, Shaky up to $500. Fields marked * are required.",
+    body: "Choose the customer, then add one line per item. Stock is reserved when the order is saved. Order totals are limited by customer status: Preferred has no limit, and admins set the OK and Shaky limits under Validation Settings. Fields marked * are required.",
   },
   "order-detail": {
     title: "Order",
     body: "Lines, totals, shipments and payments for one order. Admins can edit dates and notes, record payments, or cancel the order. Use Print / Preview to print it.",
+  },
+  "validation-settings": {
+    title: "Validation settings",
+    body: "Numbers the app checks against: the largest order an OK or Shaky customer may place (Preferred customers have no limit) and how many days after the order date an invoice is due. Admins can change a value or reset it to the default; the server checks every value and applies it to your organization only.",
   },
   "customer-new": {
     title: "Add customer",
@@ -106,7 +110,7 @@ export const FIELD_HELP = {
   },
   "customer.status": {
     required: true,
-    text: "Controls order-size limits: Preferred is unlimited, OK up to $3,000, Shaky up to $500.",
+    text: "Controls order-size limits: Preferred is unlimited; OK and Shaky have the limits set under Validation Settings (by default $3,000 and $500).",
   },
   "customer.address_line_1": {
     required: true,

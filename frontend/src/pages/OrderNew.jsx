@@ -13,10 +13,11 @@ import {
 import { Input } from "@/components/ui/input";
 import FormField from "@/components/FormField";
 import ScreenHelp from "@/components/ScreenHelp";
+import { useOrderLimits } from "@/lib/validation-settings-api";
 import { listCustomers } from "@/lib/customers-api";
 import { formatMoney, formatStatus } from "@/lib/format";
 import {
-  ORDER_LIMIT_HELP,
+  formatOrderLimitHelp,
   checkAvailability,
   createOrder,
   emptyOrderForm,
@@ -117,7 +118,9 @@ function OrderNew() {
     [form.lines, inventoryById],
   );
 
-  const limit = customer ? orderLimitFor(customer.status) : null;
+  // GEN-011: the org's limits; the server enforces the same values.
+  const limits = useOrderLimits();
+  const limit = customer ? orderLimitFor(customer.status, limits) : null;
   const overLimit = limit !== null && subtotal > limit;
 
   // ORD-008/009: check stock as the lines change. A shortage shows the
@@ -258,7 +261,7 @@ function OrderNew() {
           <ScreenHelp screen="order-new" />
         </div>
         <p className="mt-1 text-sm text-muted-foreground">
-          {ORDER_LIMIT_HELP}
+          {formatOrderLimitHelp(limits)}
         </p>
       </div>
 

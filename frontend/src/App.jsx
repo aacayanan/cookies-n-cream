@@ -18,6 +18,7 @@ import ShipmentNew from "./pages/ShipmentNew";
 import ShipmentDetail from "./pages/ShipmentDetail";
 import ShipmentReports from "./pages/ShipmentReports";
 import ShippingSettings from "./pages/ShippingSettings";
+import ValidationSettings from "./pages/ValidationSettings";
 import TroubleTickets from "./pages/TroubleTickets";
 import Reports from "./pages/Reports";
 import OutstandingInvoices from "./pages/OutstandingInvoices";
@@ -57,6 +58,10 @@ function App() {
               backend enforces the role on every request regardless. */}
           <Route path="/invitations" element={<InviteUsers />} />
           <Route path="/shipping-settings" element={<ShippingSettings />} />
+          <Route
+            path="/validation-settings"
+            element={<ValidationSettings />}
+          />
           {/* Reports: reachable from the dashboard quick action; no sidebar entry yet */}
           <Route path="/reports" element={<Reports />} />
           <Route
