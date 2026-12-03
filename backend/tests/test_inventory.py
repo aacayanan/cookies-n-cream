@@ -87,18 +87,36 @@ def test_inventory_rejects_revoked_token(client, monkeypatch):
 
 def test_inventory_returns_items_for_valid_token(client, fake_db, valid_token):
     fake_db["inventory_rows"] = [
-        {"id": "i-1", "sku": "SKU-001", "name": "Widget", "unit_price": 12.5}
+        {
+            "id": "i-1",
+            "flavor_id": "flavor-1",
+            "sku": "SKU-001",
+            "name": "Widget",
+            "unit_price": 12.5,
+        }
     ]
 
     response = client.get("/api/inventory", headers={"Authorization": "Bearer good-token"})
 
     assert response.status_code == 200
     assert response.get_json()["data"] == [
-        {"id": "i-1", "sku": "SKU-001", "name": "Widget", "unit_price": 12.5}
+        {
+            "id": "i-1",
+            "flavor_id": "flavor-1",
+            "sku": "SKU-001",
+            "name": "Widget",
+            "unit_price": 12.5,
+        }
     ]
-    # Reads must come from the real schema table.
+    # Reads must come from the real schema table and select the flavor link
+    # the inventory cards group by (fake_db returns rows verbatim, so the
+    # payload assertion alone would not catch a missing column).
     sqls = [sql.lower() for sql, _ in fake_db["query_calls"]]
     assert any("from inventory_items" in sql for sql in sqls)
+    assert any("i.flavor_id" in sql for sql in sqls)
+    # Retired catalogue rows have order/movement history; the read hides them
+    # instead of deleting them (INV-006).
+    assert any("where i.is_active" in sql for sql in sqls)
 
 
 def test_inventory_returns_503_when_database_unreachable(

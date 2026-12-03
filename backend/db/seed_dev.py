@@ -115,42 +115,194 @@ def _seed_shipping_catalogue(cur, org_id, user_id) -> None:
 # C3: the order form needs inventory items (flavor + container size) and a
 # customer with a shipping address. Seeded so the Orders UI is exercisable on a
 # fresh dev database; idempotent like the rest of this script.
-FLAVORS = ("Vanilla", "Chocolate")
-CONTAINER_SIZES = ("Pint", "Quart")
-INVENTORY_ITEMS = (
-    ("ICE-VAN-QT", "Vanilla Quart Case", "Vanilla", "Quart", 100, 48.00),
-    ("ICE-CHO-QT", "Chocolate Quart Case", "Chocolate", "Quart", 60, 52.00),
-    ("ICE-VAN-PT", "Vanilla Pint Case", "Vanilla", "Pint", 80, 26.00),
+#
+# The flavor catalogue also drives the inventory cards. image_key names a file
+# under frontend/src/assets/inventory-pictures/; Vite resolves it at build time,
+# so the database — not the React code — decides which photo a flavor uses.
+FLAVORS = (
+    (
+        "Classic Vanilla",
+        "Smooth, creamy, and versatile. A dependable core flavor suitable for "
+        "customers of all ages and an ideal base for toppings or mix-ins.",
+        "classic-vanilla.jpg",
+        0,
+    ),
+    (
+        "Rich Chocolate",
+        "A rich, indulgent chocolate flavor with a deep cocoa profile and a "
+        "smooth, dense texture. A strong choice for customers seeking a "
+        "traditional premium dessert.",
+        "rich-chocolate.png",
+        1,
+    ),
+    (
+        "Strawberry Cream",
+        "A bright, refreshing strawberry flavor with a soft pink appearance "
+        "and a sweet fruit-forward finish. Works well as a seasonal or "
+        "family-friendly offering.",
+        "strawberry-cream.jpg",
+        2,
+    ),
+    (
+        "Mint Chocolate Chip",
+        "Cool mint ice cream combined with rich chocolate chips for a "
+        "refreshing flavor with contrasting textures. Its green color also "
+        "adds visual variety to a product catalog.",
+        "mint-chocolate-chip.webp",
+        3,
+    ),
+    (
+        "Cookies & Cream",
+        "Creamy vanilla ice cream packed with dark chocolate cookie pieces. "
+        "It offers a familiar flavor profile with a visually distinctive "
+        "mix-in texture.",
+        "cookies-n-cream.png",
+        4,
+    ),
+    (
+        "Salted Caramel",
+        "Buttery caramel flavor balanced by a light touch of salt. It has a "
+        "premium, indulgent positioning that would work well as a "
+        "higher-margin specialty item.",
+        "salted-caramel.jpg",
+        5,
+    ),
 )
+
+# Earlier dev databases seeded the short names. Rename in place so inventory
+# items keep pointing at the same flavor row instead of orphaning it.
+LEGACY_FLAVOR_NAMES = (
+    ("Vanilla", "Classic Vanilla"),
+    ("Chocolate", "Rich Chocolate"),
+)
+
+# Container sizes are the global reference list; sort_order drives the order
+# the per-SKU rows appear in on each flavor card. Every flavor is stocked in
+# all four sizes so the cards show a real size mix, not just quarts.
+CONTAINER_SIZES = (
+    ("Pint", 0),
+    ("Quart", 1),
+    ("Half Gallon", 2),
+    ("Gallon", 3),
+)
+
+# Dev-only SKU codes, opening stock and pricing. The flavor premium keeps the
+# quart prices the catalogue had before while the other sizes scale from it.
+FLAVOR_SKU_CODES = {
+    "Classic Vanilla": "VAN",
+    "Rich Chocolate": "CHO",
+    "Strawberry Cream": "STR",
+    "Mint Chocolate Chip": "MNT",
+    "Cookies & Cream": "CNC",
+    "Salted Caramel": "SLT",
+}
+SIZE_SKU_CODES = {"Pint": "PT", "Quart": "QT", "Half Gallon": "HG", "Gallon": "GL"}
+SIZE_OPENING_STOCK = {"Pint": 80, "Quart": 60, "Half Gallon": 40, "Gallon": 25}
+SIZE_BASE_PRICE = {
+    "Pint": 26.00,
+    "Quart": 48.00,
+    "Half Gallon": 78.00,
+    "Gallon": 128.00,
+}
+FLAVOR_PREMIUM = {
+    "Classic Vanilla": 0.00,
+    "Rich Chocolate": 4.00,
+    "Strawberry Cream": 2.00,
+    "Mint Chocolate Chip": 6.00,
+    "Cookies & Cream": 8.00,
+    "Salted Caramel": 10.00,
+}
+INVENTORY_ITEMS = tuple(
+    # sku, name, flavor, container size, on hand, unit price
+    (
+        f"ICE-{FLAVOR_SKU_CODES[name]}-{SIZE_SKU_CODES[size]}",
+        f"{name} {size} Case",
+        name,
+        size,
+        SIZE_OPENING_STOCK[size],
+        SIZE_BASE_PRICE[size] + FLAVOR_PREMIUM[name],
+    )
+    for name, _description, _image_key, _sort_order in FLAVORS
+    for size, _size_order in CONTAINER_SIZES
+)
+
+# Pre-existing demo stock that is not part of the catalogue. It has order and
+# movement history, so it is retired (INV-006) rather than hard-deleted.
+LEGACY_INVENTORY_SKUS = ("DEMO-001",)
+
 DEMO_CUSTOMER = "Harbor Creamery"
 
 
 def _seed_order_reference_data(cur, org_id, user_id) -> None:
     """Flavors, container sizes, inventory items, a planned receipt and a
     customer with a shipping address."""
-    flavor_ids = {}
-    for name in FLAVORS:
+    for old_name, new_name in LEGACY_FLAVOR_NAMES:
         cur.execute(
             """
-            insert into product_flavors (name)
-            values (%s)
-            on conflict (name) do update set name = excluded.name
+            update product_flavors f
+            set name = %s
+            where f.name = %s
+              and not exists (
+                select 1 from product_flavors other where other.name = %s
+              )
+            """,
+            (new_name, old_name, new_name),
+        )
+
+    flavor_ids = {}
+    for name, description, image_key, sort_order in FLAVORS:
+        cur.execute(
+            """
+            insert into product_flavors (name, description, image_key, sort_order)
+            values (%s, %s, %s, %s)
+            on conflict (name) do update
+            set description = excluded.description,
+                image_key = excluded.image_key,
+                sort_order = excluded.sort_order,
+                is_active = true
             returning id
             """,
-            (name,),
+            (name, description, image_key, sort_order),
         )
         flavor_ids[name] = cur.fetchone()["id"]
 
-    size_ids = {}
-    for name in CONTAINER_SIZES:
+    # If a partial earlier seed left both the short and full names in place,
+    # move any stock onto the full row and retire the short one.
+    for old_name, new_name in LEGACY_FLAVOR_NAMES:
         cur.execute(
             """
-            insert into container_sizes (name)
-            values (%s)
-            on conflict (name) do update set name = excluded.name
+            update inventory_items i
+            set flavor_id = new.id
+            from product_flavors old, product_flavors new
+            where i.flavor_id = old.id
+              and old.id <> new.id
+              and old.name = %s
+              and new.name = %s
+            """,
+            (old_name, new_name),
+        )
+        cur.execute(
+            """
+            update product_flavors old
+            set is_active = false
+            where old.name = %s
+              and exists (
+                select 1 from product_flavors new where new.name = %s
+              )
+            """,
+            (old_name, new_name),
+        )
+
+    size_ids = {}
+    for name, sort_order in CONTAINER_SIZES:
+        cur.execute(
+            """
+            insert into container_sizes (name, sort_order)
+            values (%s, %s)
+            on conflict (name) do update set sort_order = excluded.sort_order
             returning id
             """,
-            (name,),
+            (name, sort_order),
         )
         size_ids[name] = cur.fetchone()["id"]
 
@@ -168,6 +320,20 @@ def _seed_order_reference_data(cur, org_id, user_id) -> None:
                 container_size_id = excluded.container_size_id
             """,
             (sku, name, on_hand, price, flavor_ids[flavor], size_ids[size], user_id),
+        )
+
+    # Retire the hand-made demo SKUs. Their order lines and movement history
+    # still reference the row, so the only safe catalogue removal is inactive.
+    for sku in LEGACY_INVENTORY_SKUS:
+        cur.execute(
+            """
+            update inventory_items
+            set is_active = false,
+                deactivated_at = coalesce(deactivated_at, now()),
+                deactivated_by = coalesce(deactivated_by, %s)
+            where sku = %s and is_active
+            """,
+            (user_id, sku),
         )
 
     # A planned receipt gives the shortage screen an expected date (ORD-009).

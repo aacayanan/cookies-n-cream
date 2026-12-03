@@ -557,6 +557,34 @@ def get_dashboard():
         return {"error": "Unable to load the dashboard"}, 500
 
 
+@app.get("/api/flavors")
+@login_required
+def get_flavors():
+    """The active global flavor catalogue, used by the inventory cards.
+
+    Name, description and the image filename live in the database, so the
+    cards stay data-driven. ``image_key`` refers to a file bundled under
+    ``frontend/src/assets/inventory-pictures/``; the frontend renders a
+    placeholder when the key is missing or unknown.
+    """
+    try:
+        rows = db.query(
+            """
+            select id, name, description, image_key, sort_order
+            from product_flavors
+            where is_active
+            order by sort_order, name
+            """
+        )
+        return {"data": rows}, 200
+
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to retrieve flavors")
+        return {"error": "Unable to retrieve flavors"}, 500
+
+
 @app.get("/api/inventory")
 @login_required
 def get_inventory():
@@ -565,15 +593,18 @@ def get_inventory():
         # a Decimal, which Flask's JSON encoder cannot serialize.
         rows = db.query(
             """
-            select i.id, i.sku, i.name, i.description, i.category,
+            select i.id, i.flavor_id, i.sku, i.name, i.description, i.category,
                    i.quantity_on_hand, i.quantity_committed,
                    i.quantity_available, i.reorder_level,
                    i.unit_price::float8 as unit_price, i.is_active,
                    i.created_at, i.updated_at,
-                   f.name as flavor_name, cs.name as container_size_name
+                   f.name as flavor_name, f.sort_order as flavor_sort_order,
+                   cs.name as container_size_name,
+                   cs.sort_order as container_size_sort_order
             from inventory_items i
             left join product_flavors f on f.id = i.flavor_id
             left join container_sizes cs on cs.id = i.container_size_id
+            where i.is_active
             order by i.sku
             """
         )

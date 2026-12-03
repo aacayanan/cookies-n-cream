@@ -1,10 +1,10 @@
 # ICE TRACK — database schema overview
 
-**Ticket #30 · Read-only snapshot · December 3, 2026 · `1272e27`**
+**Ticket #30 · Read-only schema snapshot · December 3, 2026**
 
-This snapshot describes the checked-in PostgreSQL SQL in the uploaded `Nico` checkout and its saved `origin/main` (both `1272e27`), not the contents of a running database. [Issue #15](https://github.com/aacayanan/cookies-n-cream/issues/15) has already merged. The current schema includes all nine initialization files, through C6 ticket status history: **32 tables, 81 foreign keys, 13 enums**. The original pre-#15 diagram is retained for history only.
+This snapshot describes the checked-in PostgreSQL SQL, not the contents of a running database. [Issue #15](https://github.com/aacayanan/cookies-n-cream/issues/15) has already merged. The current schema includes all ten initialization files, through the inventory flavor image migration: **32 tables, 81 foreign keys, 13 enums**. The original pre-#15 diagram is retained for history only.
 
-A fresh Docker database runs these scripts in filename order. Existing volumes do not automatically run newly added scripts. See the [migration README](../../backend/db/init/README.md) for the existing-volume procedure. Update this snapshot after future migrations merge. No migrations or application code are modified by this documentation.
+A fresh Docker database runs these scripts in filename order. Existing volumes do not automatically run newly added scripts. See the [migration README](../../backend/db/init/README.md) for the existing-volume procedure. Update this snapshot after future migrations merge.
 
 ## 1. Migration inventory
 
@@ -19,6 +19,7 @@ A fresh Docker database runs these scripts in filename order. Existing volumes d
 | [`07_20261202_c6_value_lists.sql`](../../backend/db/init/07_20261202_c6_value_lists.sql) | 30 | 77 | 13 |
 | [`08_20261202_c6_validation_settings.sql`](../../backend/db/init/08_20261202_c6_validation_settings.sql) | 31 | 79 | 13 |
 | [`09_20261202_c6_ticket_status_history.sql`](../../backend/db/init/09_20261202_c6_ticket_status_history.sql) | 32 | 81 | 13 |
+| [`10_20261203_inventory_flavor_images.sql`](../../backend/db/init/10_20261203_inventory_flavor_images.sql) | 32 | 81 | 13 |
 
 Counts are cumulative, after the indicated migration.
 
@@ -211,6 +212,7 @@ erDiagram
         uuid id PK
         text name UK
         text description
+        text image_key
         integer sort_order
         boolean is_active
         uuid created_by FK
@@ -619,6 +621,7 @@ Global product flavor reference list. [02:L132–141](../../backend/db/init/02_2
 | `id` | `uuid` | Yes | PK | `default gen_random_uuid()` | [02:L133](../../backend/db/init/02_20261202_c1_schema_expansion.sql#L133) |
 | `name` | `text` | Yes | UK | `check (btrim(name) <> '')` | [02:L134](../../backend/db/init/02_20261202_c1_schema_expansion.sql#L134) |
 | `description` | `text` | No | — | — | [02:L135](../../backend/db/init/02_20261202_c1_schema_expansion.sql#L135) |
+| `image_key` | `text` | No | — | `check (image_key is null or btrim(image_key) <> '')`; filename under `frontend/src/assets/inventory-pictures/` | [10:L14–19](../../backend/db/init/10_20261203_inventory_flavor_images.sql#L14-L19) |
 | `sort_order` | `integer` | Yes | — | `default 0` | [02:L136](../../backend/db/init/02_20261202_c1_schema_expansion.sql#L136) |
 | `is_active` | `boolean` | Yes | — | `default true` | [02:L137](../../backend/db/init/02_20261202_c1_schema_expansion.sql#L137) |
 | `created_by` | `uuid` | No | FK → `profiles.id` / SET NULL | — | [02:L138](../../backend/db/init/02_20261202_c1_schema_expansion.sql#L138) |
@@ -1232,6 +1235,7 @@ The local baseline was followed by these additional changes (none are present in
 | [04 — C3](../../backend/db/init/04_20261202_c3_orders.sql) | Order shipping/date/cost/payment fields, reservations and payments. |
 | [05 — C5](../../backend/db/init/05_20261202_c5_trouble_tickets.sql) | Ticket reporter/source/problem/date/resolution fields, problem guide and actions, inventory trigger. |
 | [06–09 — C6](../../backend/db/init/) | Contextual help overrides, value lists, validation settings and ticket status history. |
+| [10 — inventory flavor images](../../backend/db/init/10_20261203_inventory_flavor_images.sql) | Adds the optional `product_flavors.image_key` filename for the inventory flavor cards. |
 
 ## 7. Historical baseline (before #15)
 
@@ -1263,4 +1267,3 @@ erDiagram
     profiles |o..o{ trouble_tickets : created_by
     profiles |o..o{ trouble_tickets : assigned_to
 ```
-
