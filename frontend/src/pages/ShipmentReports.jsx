@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import PrintButton from "@/components/PrintButton";
+import ScreenHelp from "@/components/ScreenHelp";
 import { StatusPill } from "@/components/StatusPill";
 import {
   getLostDamagedReport,
@@ -16,9 +18,9 @@ function formatDate(value) {
   return date.toLocaleDateString();
 }
 
-// The three shipment-status reports (SHP-012/013/014). The backend serves
-// them as JSON; the print and preview facility lands with C6, which owns the
-// shared printing facility.
+// The three shipment-status reports (SHP-012/013/014). Print / Preview uses
+// the shared C6 print facility (GEN-017): filters and buttons are hidden on
+// paper and each card is kept on one page where possible.
 function ShipmentReports() {
   const [readyToShip, setReadyToShip] = useState([]);
   const [notDelivered, setNotDelivered] = useState([]);
@@ -75,10 +77,22 @@ function ShipmentReports() {
 
   return (
     <div className="flex flex-col gap-6">
+      <header data-print-only className="border-b border-black pb-3">
+        <p className="text-sm font-semibold">ICE TRACK</p>
+        <p className="text-xs">
+          Shipment reports · printed {new Date().toLocaleDateString()}
+        </p>
+      </header>
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">
-          Shipment reports
-        </h1>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <h1 className="text-2xl font-semibold tracking-tight">
+            Shipment reports
+          </h1>
+          <div className="flex items-center gap-2" data-print-hide>
+            <ScreenHelp screen="shipment-reports" />
+            <PrintButton />
+          </div>
+        </div>
         <p className="mt-2 text-sm text-muted-foreground">
           Ready to ship, shipped but not delivered, and lost or damaged
           shipments.
@@ -94,7 +108,7 @@ function ShipmentReports() {
         <p className="text-sm text-muted-foreground">Loading reports…</p>
       )}
 
-      <Card>
+      <Card data-print-card>
         <CardHeader className="border-b border-border pb-4">
           <CardTitle>Ready to ship (SHP-012)</CardTitle>
         </CardHeader>
@@ -128,7 +142,7 @@ function ShipmentReports() {
         </CardContent>
       </Card>
 
-      <Card>
+      <Card data-print-card>
         <CardHeader className="border-b border-border pb-4">
           <CardTitle>Shipped but not delivered (SHP-013)</CardTitle>
         </CardHeader>
@@ -173,12 +187,13 @@ function ShipmentReports() {
         </CardContent>
       </Card>
 
-      <Card>
+      <Card data-print-card>
         <CardHeader className="border-b border-border pb-4">
           <CardTitle>Lost and damaged shipments (SHP-014)</CardTitle>
         </CardHeader>
         <CardContent>
           <form
+            data-print-hide
             onSubmit={loadLostDamaged}
             className="flex flex-wrap items-end gap-3 pb-4"
           >

@@ -21,6 +21,18 @@ export const SCREEN_HELP = {
     title: "Edit customer",
     body: "Change the customer's details and save. Fields marked * are required. Changing status changes the order-size limit for new orders.",
   },
+  reports: {
+    title: "Reports",
+    body: "Pick a report to open it. Each report has filters for showing just part of it, and Print / Preview prints exactly what is on screen.",
+  },
+  "outstanding-invoices": {
+    title: "Outstanding invoices",
+    body: "Orders with an unpaid balance, sorted by customer. Amount due is the order total minus recorded payments. Payment is due 30 days after the order date; days overdue counts from the due date to the As of date. Filter by customer or change the As of date, then Print / Preview.",
+  },
+  "shipment-reports": {
+    title: "Shipment reports",
+    body: "Orders ready to ship, shipments sent but not yet delivered, and lost or damaged shipments for a period. Use Print / Preview to print them.",
+  },
   "customer-new": {
     title: "Add customer",
     body: "Enter the customer's contact details and addresses. Fields marked * are required. Status controls the order-size limit applied when orders are entered.",

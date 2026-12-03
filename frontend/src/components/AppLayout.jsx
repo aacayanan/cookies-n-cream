@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Navigate, NavLink, Outlet, useNavigate } from "react-router-dom";
 import {
+  ChartColumn,
   CircleUserRound,
   ClipboardList,
   LayoutDashboard,
@@ -37,6 +38,7 @@ const NAV_ITEMS = [
   { to: "/inventory", label: "Inventory", icon: Package },
   { to: "/shipments", label: "Shipments", icon: Truck },
   { to: "/shipments/reports", label: "Shipment Reports", icon: ClipboardList },
+  { to: "/reports", label: "Reports", icon: ChartColumn },
   { to: "/trouble-tickets", label: "Trouble Tickets", icon: LifeBuoy },
   { to: "/invitations", label: "Invitations", icon: UserPlus, adminOnly: true },
   {

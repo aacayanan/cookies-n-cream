@@ -2,7 +2,8 @@ import os
 import re
 import secrets
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from functools import wraps
 
 import psycopg
@@ -3858,6 +3859,137 @@ def reset_value_list(list_key):
     except Exception:
         app.logger.exception("Unable to reset value list")
         return {"error": "Unable to reset value list"}, 502
+
+
+# --- Outstanding invoices report (C6, ORD-016) ---------------------------------
+# One row per order with a balance: total_amount minus the payments recorded in
+# order_payments. Sorted by customer, then due date (ORD-016). The customer and
+# as-of date filters give the "parts" view GEN-018 asks for.
+#
+# Interim rule, pending DEC-009 (invoice due dates are still undecided): the
+# invoice date is the order date and payment is due INVOICE_TERMS_DAYS later.
+# Change it here if DEC-009 settles on something else.
+
+INVOICE_TERMS_DAYS = 30
+
+
+def _parse_as_of(value):
+    """The report date from ?as_of=YYYY-MM-DD; today when absent."""
+    if not value:
+        return date.today(), None
+    try:
+        return date.fromisoformat(value), None
+    except ValueError:
+        return None, "as_of must be a date in YYYY-MM-DD format"
+
+
+def _as_date(value):
+    """A date from a date, datetime, or ISO string (tests seed strings)."""
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    return date.fromisoformat(str(value)[:10])
+
+
+def build_outstanding_invoice(row, as_of, terms_days=INVOICE_TERMS_DAYS):
+    """Turn one query row into a report line; pure, so it is unit-tested."""
+    total = Decimal(str(row["total_amount"]))
+    paid = Decimal(str(row["amount_paid"]))
+    invoice_date = _as_date(row["invoice_date"])
+    due_date = invoice_date + timedelta(days=terms_days)
+    return {
+        "order_id": str(row["order_id"]),
+        "order_number": row["order_number"],
+        "customer_id": str(row["customer_id"]),
+        "customer_name": row["customer_name"],
+        "status": row["status"],
+        "invoice_date": invoice_date.isoformat(),
+        "due_date": due_date.isoformat(),
+        "days_overdue": max((as_of - due_date).days, 0),
+        "total_amount": float(total),
+        "amount_paid": float(paid),
+        "amount_due": float(total - paid),
+    }
+
+
+@app.get("/api/reports/outstanding-invoices")
+@login_required
+def report_outstanding_invoices():
+    """Unpaid and part-paid orders, sorted by customer (ORD-016)."""
+    as_of, error = _parse_as_of(request.args.get("as_of", "").strip())
+    if error:
+        return {"error": error}, 400
+    customer_id = request.args.get("customer_id", "").strip() or None
+
+    try:
+        sql = """
+            select o.id as order_id, o.order_number, o.status,
+                   o.created_at as invoice_date, o.total_amount,
+                   c.id as customer_id, c.name as customer_name,
+                   coalesce(
+                     (select sum(p.amount) from order_payments p
+                       where p.order_id = o.id),
+                     0
+                   ) as amount_paid
+            from orders o
+            join customers c on c.id = o.customer_id
+            where o.org_id = %s
+              and o.total_amount > coalesce(
+                    (select sum(p.amount) from order_payments p
+                      where p.order_id = o.id),
+                    0
+                  )
+        """
+        params = [g.user["org_id"]]
+        if customer_id is not None:
+            sql += " and o.customer_id = %s"
+            params.append(customer_id)
+        sql += " order by c.name, o.created_at, o.order_number"
+
+        rows = db.query(sql, tuple(params))
+        invoices = [build_outstanding_invoice(row, as_of) for row in rows]
+
+        # Per-customer subtotals, in the same customer order as the lines.
+        customers = {}
+        for invoice in invoices:
+            entry = customers.setdefault(
+                invoice["customer_id"],
+                {
+                    "customer_id": invoice["customer_id"],
+                    "customer_name": invoice["customer_name"],
+                    "invoice_count": 0,
+                    "amount_due": Decimal("0"),
+                },
+            )
+            entry["invoice_count"] += 1
+            entry["amount_due"] += Decimal(str(invoice["amount_due"]))
+
+        total_due = sum(
+            (entry["amount_due"] for entry in customers.values()), Decimal("0")
+        )
+        return {
+            "data": {
+                "as_of": as_of.isoformat(),
+                "terms_days": INVOICE_TERMS_DAYS,
+                "invoices": invoices,
+                "customers": [
+                    {**entry, "amount_due": float(entry["amount_due"])}
+                    for entry in customers.values()
+                ],
+                "total_due": float(total_due),
+                "overdue_count": sum(1 for i in invoices if i["days_overdue"] > 0),
+            }
+        }, 200
+
+    except pg_errors.InvalidTextRepresentation:
+        # A non-UUID customer_id cannot match any customer.
+        return {"error": "Customer not found"}, 404
+    except psycopg.OperationalError:
+        return {"error": "Database is unavailable"}, 503
+    except Exception:
+        app.logger.exception("Unable to build the outstanding invoices report")
+        return {"error": "Unable to build the outstanding invoices report"}, 500
 
 
 if __name__ == "__main__":

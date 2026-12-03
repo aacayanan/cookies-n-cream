@@ -20,6 +20,7 @@ import ShipmentReports from "./pages/ShipmentReports";
 import ShippingSettings from "./pages/ShippingSettings";
 import TroubleTickets from "./pages/TroubleTickets";
 import Reports from "./pages/Reports";
+import OutstandingInvoices from "./pages/OutstandingInvoices";
 import Account from "./pages/Account";
 import InviteUsers from "./pages/InviteUsers";
 
@@ -57,6 +58,10 @@ function App() {
           <Route path="/shipping-settings" element={<ShippingSettings />} />
           {/* Reports: reachable from the dashboard quick action; no sidebar entry yet */}
           <Route path="/reports" element={<Reports />} />
+          <Route
+            path="/reports/outstanding-invoices"
+            element={<OutstandingInvoices />}
+          />
           <Route path="/account" element={<Account />} />
         </Route>
 
