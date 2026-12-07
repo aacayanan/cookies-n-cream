@@ -5,6 +5,7 @@ import { Label } from "@/components/ui/label";
 import PrintButton from "@/components/PrintButton";
 import ScreenHelp from "@/components/ScreenHelp";
 import { StatusPill } from "@/components/StatusPill";
+import { formatMoney } from "@/lib/format";
 import {
   getLostDamagedReport,
   getReadyToShipReport,
@@ -131,8 +132,8 @@ function ShipmentReports() {
                   <tr key={row.order_id} className="border-b border-border">
                     <td className="py-2">#{row.order_number}</td>
                     <td className="py-2">{row.customer_name}</td>
-                    <td className="py-2 text-right">
-                      ${row.order_total.toFixed(2)}
+                    <td className="py-2 text-right tabular-nums">
+                      {formatMoney(row.order_total)}
                     </td>
                   </tr>
                 ))}
@@ -243,16 +244,16 @@ function ShipmentReports() {
             <div className="flex flex-wrap gap-6 pb-4 text-sm">
               <p>
                 <span className="text-muted-foreground">Lost: </span>
-                {summary.counts.lost} (${summary.total_cost.lost.toFixed(2)})
+                {summary.counts.lost} ({formatMoney(summary.total_cost.lost)})
               </p>
               <p>
                 <span className="text-muted-foreground">Damaged: </span>
-                {summary.counts.damaged} ($
-                {summary.total_cost.damaged.toFixed(2)})
+                {summary.counts.damaged} (
+                {formatMoney(summary.total_cost.damaged)})
               </p>
               <p>
-                <span className="text-muted-foreground">Total: </span>$
-                {summary.grand_total.toFixed(2)}
+                <span className="text-muted-foreground">Total: </span>
+                {formatMoney(summary.grand_total)}
               </p>
             </div>
           ) : null}
@@ -284,8 +285,8 @@ function ShipmentReports() {
                       </span>
                     </td>
                     <td className="py-2">{row.vendor_name}</td>
-                    <td className="py-2 text-right">
-                      ${row.cost.toFixed(2)}
+                    <td className="py-2 text-right tabular-nums">
+                      {formatMoney(row.cost)}
                     </td>
                   </tr>
                 ))}

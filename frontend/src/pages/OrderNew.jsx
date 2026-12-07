@@ -359,63 +359,65 @@ function OrderNew() {
               return (
                 <div
                   key={index}
-                  className="flex flex-col gap-3 rounded-lg border border-border p-3 sm:flex-row sm:items-end"
+                  className="flex flex-col gap-2 rounded-lg border border-border p-3"
                 >
-                  <div className="flex-1">
-                    <Field
-                      id={`line_item_${index}`}
-                      label="Item"
-                      error={errors[`line_${index}`]}
-                    >
-                      <select
+                  <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_7rem_8rem_auto] sm:items-end">
+                    <div className="min-w-0">
+                      <Field
                         id={`line_item_${index}`}
-                        className={fieldClasses}
-                        value={line.inventory_item_id}
-                        onChange={updateLine(index, "inventory_item_id")}
+                        label="Item"
+                        error={errors[`line_${index}`]}
                       >
-                        <option value="">Choose an item</option>
-                        {inventory.map((row) => (
-                          <option key={row.id} value={row.id}>
-                            {inventoryLabel(row)}
-                          </option>
-                        ))}
-                      </select>
-                    </Field>
+                        <select
+                          id={`line_item_${index}`}
+                          className={fieldClasses}
+                          value={line.inventory_item_id}
+                          onChange={updateLine(index, "inventory_item_id")}
+                        >
+                          <option value="">Choose an item</option>
+                          {inventory.map((row) => (
+                            <option key={row.id} value={row.id}>
+                              {inventoryLabel(row)}
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
+                    </div>
+                    <div>
+                      <Field id={`line_qty_${index}`} label="Quantity">
+                        <Input
+                          id={`line_qty_${index}`}
+                          type="number"
+                          min="1"
+                          value={line.quantity}
+                          onChange={updateLine(index, "quantity")}
+                        />
+                      </Field>
+                    </div>
+                    <div>
+                      <p className="text-xs text-muted-foreground">Line cost</p>
+                      <p className="flex h-8 items-center text-sm font-medium tabular-nums">
+                        {formatMoney(
+                          (item ? Number(item.unit_price) : 0) *
+                            (Number(line.quantity) || 0),
+                        )}
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      onClick={() => removeLine(index)}
+                      disabled={form.lines.length === 1}
+                      aria-label="Remove line"
+                    >
+                      <Trash2 />
+                    </Button>
                   </div>
-                  <div className="w-full sm:w-28">
-                    <Field id={`line_qty_${index}`} label="Quantity">
-                      <Input
-                        id={`line_qty_${index}`}
-                        type="number"
-                        min="1"
-                        value={line.quantity}
-                        onChange={updateLine(index, "quantity")}
-                      />
-                    </Field>
-                  </div>
-                  <div className="w-full sm:w-32">
-                    <p className="text-xs text-muted-foreground">Line cost</p>
-                    <p className="text-sm font-medium tabular-nums">
-                      {formatMoney(
-                        (item ? Number(item.unit_price) : 0) *
-                          (Number(line.quantity) || 0),
-                      )}
-                    </p>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    onClick={() => removeLine(index)}
-                    disabled={form.lines.length === 1}
-                    aria-label="Remove line"
-                  >
-                    <Trash2 />
-                  </Button>
                   {stock && (
                     <p
                       className={cn(
-                        "w-full text-xs sm:w-40",
+                        "text-xs",
                         stock.sufficient
                           ? "text-muted-foreground"
                           : "text-destructive",

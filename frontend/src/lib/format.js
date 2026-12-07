@@ -12,8 +12,16 @@ export function formatStatus(status) {
 }
 
 // Money is stored/serialized as a number or numeric string; display it as
-// US dollars with two decimals. Values that are not finite render as $0.00.
+// US dollars with thousands separators and two decimals. Values that are not
+// finite render as $0.00.
+const USD_FORMATTER = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
 export function formatMoney(value) {
   const number = Number(value ?? 0);
-  return `$${(Number.isFinite(number) ? number : 0).toFixed(2)}`;
+  return USD_FORMATTER.format(Number.isFinite(number) ? number : 0);
 }

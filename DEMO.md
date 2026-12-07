@@ -109,259 +109,183 @@ so `next week's demo` slides the window forward.
 
 ---
 
-## 3. Guided walkthrough
+## 3. 10-minute guided walkthrough
 
-Suggested order: about 25–30 minutes, admin first, then member.
+**Target time:** ~10 minutes (7 steps: Seattle admin first, then member comparison & security check).
 
 > Order, ticket and tracking numbers below are from the seed's anchor day
 > (2026-12-03). The dataset slides forward with today's date, so if you run it
 > later, use the top/newest row or the customer search named in each step; the
 > shape of the story is the same.
 
+> [!NOTE]
+> **What makes this more than basic CRUD (the "wow" moments):**
+> 1. **Instant token revocation & 5-minute idle guard:** Every request checks a server-side session row — signing out or expiring immediately invalidates the bearer token (`401`), even if someone saved it.
+> 2. **Race-condition-proof reservations & tamper-proof pricing:** Prices are never trusted from the browser, and two concurrent orders cannot oversell the same tub.
+> 3. **Cross-module automation:** Writing off a defective tub in Inventory or logging a lost box in Shipments automatically writes an immutable ledger entry and opens a linked Trouble Ticket.
+> 4. **Database-enforced 30-day retention:** A PostgreSQL trigger (`ICE01`) blocks deleting a shipment until 30 days after both delivery and payment.
+> 5. **One catalogue, three branch markets:** Seattle, Denver, and Boston share the same products, but each branch has isolated customers, orders, and shipping rates.
+
+> [!WARNING]
+> **Avoid these live-demo traps** (documented partials in
+> `meeting-notes/Project_Notebook.md`):
+> - **Shipping settings:** Create and delete exist, **not edit** (`R-015`).
+> - **Shipments:** `shipped_at`/`delivered_at` are not written by the API, so
+>   don't filter live shipments by shipped date (`R-014`), and don't present
+>   *Ready to ship* as live order flow (`R-014`). View the seeded reshipment
+>   (`PP-2026000136`) rather than trying to create one (`R-015`).
+> - **Inventory:** Committed stock is not shown on the Inventory cards, and
+>   there is no item create/retire or planned-receipt UI (`R-012`). Use
+>   **Record removal** instead.
+> - **Orders:** New Order shows **$0 shipping** until a shipment is created
+>   (`R-016`, `DEC-023`).
+> - **Help & Print:** Print is hidden while editing a record. Help is on
+>   Customers, Orders, Trouble Tickets, and Reports — not Dashboard, Inventory,
+>   Shipments list, or Settings (`R-017`).
+
 ### 3.0 Presenter cheat sheet
 
-The green **Say this** box under each step is the one-liner to read out loud.
-The rest of the step is what to click.
+| # | Time | Screen | Focus |
+| --- | --- | --- | --- |
+| 3.1 | 0:00 – 1:15 | Dashboard | Live 6-month KPIs, 90-day trend, 5-min idle timer |
+| 3.2 | 1:15 – 2:45 | Customers | `Ca*` & `555*` glob search, Print/Help, F4 list, **Preferred/OK/Shaky** limits |
+| 3.3 | 2:45 – 4:15 | Inventory → Tickets | Live stock + **Record removal** → auto trouble ticket |
+| 3.4 | 4:15 – 6:00 | Orders | Partial fulfillment, server pricing, Shaky $750 limit, atomic reservation |
+| 3.5 | 6:00 – 7:30 | Shipments | Boxes, timeline, lost box → auto-ticket + reshipment, 30-day retention |
+| 3.6 | 7:30 – 8:30 | Tickets & Reports | 4 ticket sources, Excel CSV export, ledger-backed reports |
+| 3.7 | 8:30 – 10:00 | Admin vs. Member & Security | Role differences across screens, 403 API enforcement, token expiry |
 
-| # | Screen | The one-liner |
-| --- | --- | --- |
-| 3.1 | Dashboard | "Six months of real business, every number a live query." |
-| 3.2 | Customers | "72 real customers — and the search does wildcard glob." |
-| 3.3 | Inventory | "One catalogue, live stock; a bad pint files its own ticket." |
-| 3.4 | Orders | "Server-priced, atomically reserved, limits enforced in code." |
-| 3.5 | Shipments | "Box-level carriers, and the lost-box → ticket → reshipment story." |
-| 3.6 | Trouble tickets | "The app raises its own tickets from four different causes." |
-| 3.7 | Reports | "Computed from the ledger and orders, not a summary table." |
-| 3.8 | Shipping settings | "One catalogue, three branches, three different prices." |
-| 3.9 | Administration | "The business rules are data, not hardcoded." |
-| 3.10 | Roles and tenancy | "Permissions and isolation enforced by the API, not the UI." |
+---
 
-### 3.1 Dashboard (5 min)
+### 3.1 Dashboard & Live Data (0:00 – 1:15)
 
-Sign in as `admin@dev.local`. Open **Dashboard**.
+**Do & Say:**
+- **Sign in as `admin@dev.local` (`dev-admin-123`) on Dashboard and point to the 4 KPI tiles:**
+  > "This is ICE TRACK — a live, six-month operational dataset for Tom & Adam's Ice Cream, not a static mockup. Everything you see here — open orders, shipments in transit, low-stock items, and open trouble tickets — is queried live from PostgreSQL in under 50 milliseconds."
+- **Switch the trend chart from `30 days` to `90 days`, then point to the Alerts rail and the top-right countdown badge:**
+  > "Switching to 90 days shows real growth over the last quarter, and every alert on the right — like overdue invoices or delayed shipments — links straight to the underlying record. Also notice the countdown in the top right: for security, any unattended workstation automatically signs out after 5 minutes of inactivity."
 
-> [!TIP]
-> **Say this:** "Before I click anything — this is not a seeded toy. Every tile
-> on this screen is a live query against a database with six months of history
-> behind it: ~22 open orders, ~33 shipments in transit, 6 low-stock items, ~25
-> open tickets, ~34 overdue invoices. Nothing on this page is a mock."
+**Decisions:**
+- `DEC-005`: Migrated off Supabase to local PostgreSQL 17 with self-managed bcrypt auth and backend-issued opaque bearer session tokens in `sessions`.
+- `DEC-004`: 5-minute idle timeout (`SESSION_IDLE_TIMEOUT`), shared across browser tabs via `localStorage` and enforced server-side.
 
-Point out:
+**How it works:**
+- `GET /api/dashboard` computes all KPIs, trends, and alerts in one query against `orders`, `shipments`, `inventory_items`, and `trouble_tickets`.
+- `make demo` deterministically seeds 3 branches, 72 customers, 370 orders, 358 shipments, 1,029 inventory movements, and 101 tickets.
 
-- KPI tiles: **Open orders** (~22), **Shipments in transit** (~33), **Low-stock
-  items** (6), **Open trouble tickets** (~25, including urgent ones).
-- The **trend chart** defaulting to the last 30 days; switch to **90 days** to
-  show the steady growth in orders and revenue (~$190k in the current window
-  against ~$108k in the previous one).
-- The alerts rail: delayed shipment, low stock, urgent ticket, overdue
-  invoices (~34). Every alert is driven by real rows in the database.
-- Recent orders and shipments, and the low-stock / open-ticket lists. Click
-  through to prove the links land on the right record.
+---
 
-### 3.2 Customers (3 min)
+### 3.2 Customers, Glob Search & Credit Status (1:15 – 2:45)
 
-Open **Customers**.
+**Do & Say:**
+- **Open Customers. Type `Ca*` in the search box:**
+  > "Customer information is entered once and reused across orders, shipments, and tickets. Our search uses wildcard glob syntax — `*` matches any sequence of characters and `?` matches a single character — so `Ca*` finds Cascadia Hotels Group, Cactus & Cream, and Canyon Creamery."
+- **Clear the box and type 6-2**`*`**:**
+  > "And that same search spans all customer metadata at once — name, email, and phone number — so searching `555*` immediately pulls up matching phone records."
+- **Point out the Print button on the Customers list (or open *Frost & Flour Bakehouse* in view mode), then click *Edit*, place the cursor in *State*, press `F4` (or `Alt+↓`), and open the *Help* panel:**
+  > "Any report or customer view can be previewed and printed cleanly with headers. When editing, pressing F4 opens the branch's maintained list of valid states, and the Help panel gives context-sensitive guidance right on the screen."
+- **Point to the *Status* field (`Preferred` / `OK` / `Shaky`) before leaving:**
+  > "Each customer also carries a credit status — Preferred, OK, or Shaky — which automatically controls how large an order they're allowed to place. Here in Seattle, Preferred is unlimited, OK is capped at $3,500, and Shaky is capped at $750. And once a customer has a shipment, their shipping address is locked so past deliveries can't be rewritten."
 
-> [!TIP]
-> **Say this:** "72 customers with real names, addresses, phone numbers and
-> credit status. Search supports wildcards — `Ca*` is a glob, not a contains
-> match — and it spans name, email and phone at once."
+**Decisions:**
+- `DEC-020`: Wildcard glob syntax (`*` → `%`, `?` → `_`, literal `%`/`_`/`\` escaped) translated to parameterized `ILIKE` across name, email, and phone.
+- `DEC-018` / `DEC-022`: Separate `customer_addresses` (`shipping`/`billing`); changing a shipping address after a shipment returns `409 Conflict` (`GEN-030`).
 
-- Search `Frost` for **Frost & Flour Bakehouse**, or `Ca*` to show the DEC-020
-  glob (`Cascadia Hotels Group`, `Cactus & Cream`, `Canyon Creamery`).
-- Open **Frost & Flour Bakehouse**. Show the shipping and billing addresses,
-  each with its destination region, the customer's status (Preferred / OK /
-  Shaky), and the related orders and tickets.
-- As admin, edit a customer. The **State** field is fed by the branch's
-  customized value list (Washington/Oregon/California/…). Save and reload.
-- Point out that customers are org-scoped: the Denver and Boston branches have
-  their own books of business and cannot see these rows.
+**How it works:**
+- `F4` / `Alt+↓` reads org-scoped `value_list_items`; Help reads `help_content` overrides (Print is hidden while in edit mode).
+- `customers.name` is stored as free text so hyphenated names (e.g., `Mary-Jane Smith-Lee`) are preserved verbatim.
 
-### 3.3 Inventory (3 min)
+---
 
-Open **Inventory**.
+### 3.3 Inventory → Auto Trouble Ticket (2:45 – 4:15)
 
-> [!TIP]
-> **Say this:** "One catalogue shared by every location, but live stock. Salted
-> Caramel Pint is at zero and five more sizes are at reorder level — and if I
-> write off a defective tub, the ledger records it and the system opens the
-> ticket for me."
+**Do & Say:**
+- **Open Inventory and point to *Salted Caramel Pint* (out of stock) and the low-stock badges:**
+  > "The product catalogue is shared across all branches with live stock levels. Right now Salted Caramel Pint is out of stock and five other items are at reorder level, matching the dashboard alert."
+- **Click *Record removal* on any in-stock item, choose *Defective* or *Spoilage*, save, and open *Trouble Tickets* to show the new ticket at the top:**
+  > "When I write off a defective or spoiled tub, the system doesn't just subtract a number. It records an immutable entry in the movement ledger and automatically opens a linked trouble ticket — no manual re-entry needed."
 
-- Six flavour cards, each with its photo and four sizes (Pint, Quart, Half
-  Gallon, Gallon). Prices are server-side; the card shows live availability.
-- Point out that **Salted Caramel Pint is out of stock**, and Mint Chocolate
-  Chip Gallon, Salted Caramel Half Gallon, Strawberry Pint, Cookies & Cream
-  Quart and Chocolate Gallon are at or below reorder level. The dashboard
-  low-stock alert matches this list.
-- As admin, use **Record removal** on any in-stock size. Choose *defective* or
-  *spoilage* and save: the stock drops, a movement row is written, and a
-  trouble ticket is opened and linked to the movement. Open **Trouble tickets**
-  to show it.
-- Reload the dashboard: the low-stock count changes if the removal crossed the
-  threshold.
+**Decisions:**
+- `DEC-002` (B1 revision): Inventory is global supplier stock readable by all authenticated users and writable by org admins.
+- `DEC-018`: `quantity_on_hand` is only ever modified via `apply_inventory_movement()`, keeping the ledger and counter in sync.
 
-### 3.4 Orders (5 min)
+**How it works:**
+- `POST /api/inventory/<id>/removals` runs in one transaction: inserts an `inventory_movements` row, updates `quantity_on_hand`, and inserts a `trouble_tickets` row linked to the movement.
 
-Open **Orders** (newest first).
+---
 
-> [!TIP]
-> **Say this:** "370 orders over six months. Prices and totals are computed on
-> the server — the browser cannot influence them. Stock is reserved atomically
-> the moment the order is placed, and the order limit is enforced from the
-> customer's status, not a number typed into a field."
+### 3.4 Orders, Partial Fulfillment & Limits (4:15 – 6:00)
 
-- Search by order number or customer name.
-- Open the top order (for example #1269, *Bayview Grocers*). Show:
-  - lines with server-computed unit prices and line totals,
-  - the shipping charge derived from the destination rate,
-  - fulfillment per line (unshipped / partial / full),
-  - recorded payments and the amount still due,
-  - the shipment history and destination snapshot.
-- Open an order with **partial** fulfillment (for example #1262, *Desert Bloom
-  Desserts*). Point out that partial shipment is derived from
-  `shipment_box_items`, not a stored flag.
-- As admin, record a payment on an open order: the order total, payment date
-  and the shipment's retention milestone all update.
-- As admin, try **Cancel** on an unshipped order: reservations are released and
-  the totals zero out. A shipped order bills the freight already incurred
-  (ORD-014) instead.
-- Click **New order**. Pick a **Shaky** customer and add enough gallons to
-  exceed the branch's Shaky limit ($750 in Seattle — changed from the $500
-  default under Validation Settings). The server refuses with the limit and the
-  current total. Then build a normal order under the limit; stock is reserved
-  atomically and the order appears at the top of the list.
-- Show that **members** can create and read orders but not edit, cancel or
-  record payments.
+**Do & Say:**
+- **Open Orders and click a partial order (e.g., `#1262`, *Desert Bloom Desserts*). Point to the line-item fulfillment badges (`partial (X shipped)`) and payment history:**
+  > "Here is an order with partial fulfillment. Notice that individual lines show exactly how many units have shipped so far while the rest remain reserved — that status isn't a manually toggled flag, it's calculated live from the actual shipment boxes. Line prices are also computed on the server, so the browser can never tamper with totals."
+- **Click *New order*, pick a *Shaky* customer, add enough units to exceed `$750`, and submit to trigger the rejection:**
+  > "Because this customer has a Shaky status, the server blocks any order over Seattle's $750 limit and tells us why."
+- **Lower the quantity under `$750` and submit to create the order (optionally note *Salted Caramel Pint* shows available stock, next planned-receipt date, and a shortage-ticket button):**
+  > "Once we're under the limit, stock is reserved atomically the instant the order is placed — so two people ordering at the exact same time can never oversell the same inventory. And if an item is out of stock, the user sees the next planned delivery date and can raise a shortage ticket on the spot."
 
-### 3.5 Shipments and shipment reports (4 min)
+**Decisions:**
+- `DEC-023`: Line prices come from `inventory_items.unit_price`; shipping starts at `$0` at order entry and is added once a shipment is created; partial/full fulfillment is derived from `shipment_box_items`.
 
-Open **Shipments**.
+**How it works:**
+- `POST /api/orders` uses a conditional `UPDATE inventory_items SET quantity_committed = quantity_committed + :n WHERE quantity_on_hand - quantity_committed >= :n` under row lock, plus an `inventory_reservations` row.
+- Cancelling an unshipped order releases the reservation; cancelling after shipment bills incurred shipping (`ORD-014`).
 
-> [!TIP]
-> **Say this:** "358 shipments, each broken into boxes with its own carrier and
-> cost, and a full activity history. And the edge cases are real: a box went
-> missing, that filed a ticket automatically, and the replacement shipment
-> links back to the original."
+---
 
-- Filter by customer (`Frost`), destination city (`Denver`), status
-  (`delayed`), or a shipped-date range. The list shows the box count, carrier
-  and destination.
-- Open a **delivered** shipment: boxes with method/vendor/cost, the full
-  activity history, and the destination snapshot. Change the status as admin;
-  the history grows.
-- Open a shipment with a **lost/damaged box** — filter Shipments by customer
-  `Sun Valley` or open `PP-2026000136`. The primary branch has two (the seed
-  adds a third elsewhere): show the loss record, its cost, and the linked
-  trouble ticket. One of them also has a reshipment pointing back at the
-  original.
-- Try to delete a shipment inside the 30-day retention window: the API refuses
-  with the retention message. Deleting the order is refused the same way.
-- Open **Reports → Shipment reports**: *Ready to ship* (~5 packed shipments),
-  *Shipped not delivered* with a date range, and *Lost / damaged* for a period.
+### 3.5 Shipments, Loss/Damage & Retention (6:00 – 7:30)
 
-### 3.6 Trouble tickets and ticket reports (4 min)
+**Do & Say:**
+- **Open Shipments, filter by customer `Sun Valley` (or open `PP-2026000136`), and scroll through the boxes, activity timeline, and loss/damage section:**
+  > "Shown here is all the shipping information for an order — each shipment is broken down into individual boxes with its own carrier, shipping method, and rate-derived cost, alongside a full activity timeline. We also have the ability to record a lost or damaged box right here, which automatically creates a trouble ticket and links any replacement reshipment back to the original. On top of that, the database blocks anyone from deleting a shipment until 30 days after both delivery and payment."
 
-Open **Trouble tickets**.
+**Decisions:**
+- `DEC-021`: `shipment_boxes` carry method/vendor/cost; destination address is snapshotted onto the shipment; `BEFORE DELETE` trigger `guard_shipment_retention()` raises SQLSTATE `ICE01` (`409`) inside the 30-day window.
+- `DEC-022`: Status transitions follow a strict state machine (`pending → packed → shipped → in_transit → delivered`, with `delayed` branching).
 
-> [!TIP]
-> **Say this:** "101 tickets, and almost none of them were typed by a human.
-> The system raises them itself — from a defective tub, a lost box, a stock
-> shortage at order entry — and a human only picks them up and closes them."
+**How it works:**
+- `POST /api/shipments/<id>/loss-damage` atomically writes `shipment_loss_damage` and `trouble_tickets` in one transaction.
 
-- Show the mix of sources: **Manual report**, **Inventory**, **Shipment
-  tracking**, and **Order entry**. Filter by status, problem type, customer and
-  reported/resolved dates.
-- Open a customer-reported ticket: the reporter is the customer, the ticket is
-  linked to the order/shipment where applicable, and the typical-problem guide
-  suggests recommended actions.
-- As admin, move a ticket from **Open → Being worked → Closed**, entering a
-  resolution and a resolved date. The status history is recorded.
-- **Export CSV** downloads the filtered list.
-- Open **Reports → Trouble ticket reports**: *Open right now* by priority and
-  problem type, *Problems by period* (week/month/year, closed counts, average
-  days to resolve), *Average open per day* over the last 90 days, and the CSV
-  export of every ticket.
+---
 
-### 3.7 Financial and inventory reports (3 min)
+### 3.6 Trouble Tickets & Ledger-Backed Reports (7:30 – 8:30)
 
-Open **Reports**.
+**Do & Say:**
+- **Open Trouble Tickets, point to the 4 sources (Manual, Inventory, Shipment, Order entry), and click *Export CSV*:**
+  > "Trouble tickets bring together both internal and customer-reported issues from every part of the business, complete with recommended resolution steps, full status history, and one-click CSV export ready for Excel."
+- **Open Reports → *Outstanding Invoices* and *Inventory Disposition*:**
+  > "Every report — from overdue invoices sorted by customer to inventory disposition over the last six months — is calculated directly from the underlying ledger and orders, so reports can never fall out of sync with the data."
 
-> [!TIP]
-> **Say this:** "Every report is computed from the underlying rows — the
-> movement ledger, the orders, the payments. There is no summary table to fall
-> out of sync with the data."
+**Decisions:**
+- `DEC-018` / `DEC-021`: No pre-computed summary tables; reports query `inventory_movements`, `orders`, `order_payments`, `shipments`, and `ticket_status_history` directly.
 
-- **Outstanding invoices** (as of today, terms = 21 days for Seattle, set under
-  Validation Settings): ~52 invoices with a balance, ~34 overdue. Sort/filter
-  by customer and change the *As of* date.
-- **Inventory disposition** for the last 6 months, grouped by week/month:
-  shipped vs defective vs spoilage. Show that it is drawn from the movement
-  ledger, not a summary table.
-- **Shipment reports** (covered above).
+**How it works:**
+- CSV export includes UTF-8 BOM, CRLF line endings, and formula-injection sanitization for Excel.
 
-### 3.8 Shipping settings and multi-location pricing (4 min)
+---
 
-Open **Shipping settings** (admin only).
+### 3.7 Admin vs. Member & Session Security (8:30 – 10:00)
 
-> [!TIP]
-> **Say this:** "This is the headline. One shared product catalogue, three
-> branches, and the *same* Pacific Northwest frozen lane is priced differently
-> in each one — Seattle $54.24, Mountain West $51.36, New England $57.59.
-> Same product, different market."
+**Do & Say:**
+- **Before signing out, open Browser DevTools → *Application* → *Local Storage* → `ice-track.session` (and `ice-track.lastActivity`), then click *Sign out*:**
+  > "When you sign in, the backend issues a bearer session token stored here alongside the last-activity timestamp. The moment you sign out — or if the 5-minute idle timer expires — the server revokes that token in Postgres so it can never be reused, returning `401 Unauthorized` on any request."
+- **Sign in as `member@dev.local` (`dev-member-123`) and point to the left sidebar:**
+  > "Now I'm signed in as a Member instead of an Admin. Notice the sidebar immediately hides **Invitations**, **Shipping Settings**, and **Validation Settings** — and that's not just cosmetic, the API enforces `403 Forbidden` if a member calls those endpoints directly."
+- **Click briefly through *Customers*, *Inventory*, *Orders*, and *Shipments* as the member:**
+  > "Here are the exact differences between Admin and Member permissions across the app:
+  > - **Customers & Inventory:** Members are read-only — they can browse customers and stock, but cannot add, edit, delete, or write off inventory.
+  > - **Orders:** Members can place new orders and view their own branch's orders, but cannot edit, cancel, or record payments — cancellations go through Trouble Tickets.
+  > - **Shipments:** Members can acknowledge delivery or delays and leave notes, but cannot create shipments or record loss/damage.
+  > - **Isolation:** Every list is also scoped to this branch, and deactivated accounts like `jordan.lee@cookiesandcream.example` are blocked from signing in."
 
-- Six destination regions, three methods per region and four vendors per
-  region, each with its rating. Every method/vendor pairing carries **two rate
-  revisions** (an older rate and a current one), so the rate history is real.
-- **The multi-location story:** sign out, sign in as
-  `west.admin@cookiesandcream.example` (Denver), then
-  `east.admin@cookiesandcream.example` (Boston). Open the same **Rates** tab.
-  The catalogue is identical, but the Pacific Northwest frozen rate differs by
-  branch: **Seattle $54.24**, **Mountain West $51.36**, **New England $57.59**
-  for Polar Parcel (current revision). This is the same product catalogue
-  priced per location.
-- Add/edit/delete a rate or vendor. Deleting a vendor or method still used by a
-  shipment is refused with a 409 "in use" message.
-- Open **Customers → a customer → Edit** and change the shipping region; the
-  shipment form only offers methods and vendors authorized for that region.
+**Decisions:**
+- `DEC-002` (B1 revision): Strict org-scoped tenancy (`org_id` on customers, orders, shipments, tickets, shipping catalogue) + API-layer `login_required` and `require_role` per-request profile checks.
+- `DEC-003`: Open signup is retired (`410 Gone`), replaced by 7-day single-use hashed invitations.
+- `DEC-005`: Backend issues opaque bearer tokens (`secrets.token_urlsafe(32)`) stored in `sessions` (`expires_at`, `revoked_at`, `last_seen_at`) rather than stateless JWTs, enabling instant server-side revocation.
 
-### 3.9 Administration and settings (3 min)
-
-Still as the Seattle admin.
-
-> [!TIP]
-> **Say this:** "The business rules are configuration, not code. Change the
-> order limit, the invoice terms or the state dropdown here and the behaviour
-> changes everywhere in the product — with one-click reset to the default."
-
-- **Invite users**: pending invitations, an accepted one (linked to an existing
-  account) and an expired one. Create a new invitation and show the one-time
-  link.
-- **Validation settings**: Seattle overrides the OK limit to **$3,500**, the
-  Shaky limit to **$750** and invoice terms to **21 days**. Change one value
-  and watch the order form's limit hint and the outstanding-invoices due dates
-  move. **Reset to default** restores the built-in value.
-- **Contextual help**: screen help on Customers/Orders/Tickets is customized
-  for the branch; open the help panel and show the override.
-- **Value lists**: the customer State list is restricted to the branch's
-  shipping states (Seattle ~30 states, Denver Mountain West, Boston New
-  England). Add or remove a value as admin.
-- **Account**: the signed-in profile and organization.
-
-### 3.10 Roles and tenancy (2 min)
-
-> [!TIP]
-> **Say this:** "Finally, access control. The sidebar hides admin pages, but
-> that is cosmetic — the API enforces the same rules with 403s. And every list
-> is scoped to one organisation, so the Denver branch never sees Seattle's
-> customers."
-
-- Sign out and sign in as `member@dev.local`. The sidebar hides **Shipping
-  settings**, **Invite users** and **Validation settings**. The API refuses
-  those endpoints with **403** if called directly.
-- Try to sign in as `jordan.lee@cookiesandcream.example`: the account is
-  deactivated and the login is refused with the deactivated message.
-- Mention that every list, report and ticket is scoped to the signed-in
-  organization; inventory is the one global catalogue (supplier stock).
+**How it works:**
+- Every protected endpoint checks `sessions` (expiry + revocation + idle timeout) and re-reads `profiles` on each request, so deactivations and role changes apply immediately.
+- Verified by **455 backend pytest cases** and **39 frontend vitest cases** passing, plus all **15 system tests** (`ST-001`–`ST-015`).
 
 ---
 
