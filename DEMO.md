@@ -180,8 +180,8 @@ so `next week's demo` slides the window forward.
 **Do & Say:**
 - **Open Customers. Type `Ca*` in the search box:**
   > "Customer information is entered once and reused across orders, shipments, and tickets. Our search uses wildcard glob syntax — `*` matches any sequence of characters and `?` matches a single character — so `Ca*` finds Cascadia Hotels Group, Cactus & Cream, and Canyon Creamery."
-- **Clear the box and type 6-2**`*`**:**
-  > "And that same search spans all customer metadata at once — name, email, and phone number — so searching `555*` immediately pulls up matching phone records."
+- **Clear the box and type `602*`:**
+  > "And that same search spans all customer metadata at once — name, email, and phone number — so searching `602*` immediately pulls up matching phone records."
 - **Point out the Print button on the Customers list (or open *Frost & Flour Bakehouse* in view mode), then click *Edit*, place the cursor in *State*, press `F4` (or `Alt+↓`), and open the *Help* panel:**
   > "Any report or customer view can be previewed and printed cleanly with headers. When editing, pressing F4 opens the branch's maintained list of valid states, and the Help panel gives context-sensitive guidance right on the screen."
 - **Point to the *Status* field (`Preferred` / `OK` / `Shaky`) before leaving:**
